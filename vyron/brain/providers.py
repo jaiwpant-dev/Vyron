@@ -1,21 +1,21 @@
 """Free-tier LLM provider adapters (stdlib HTTP only, no SDK dependency).
 
-Both providers expose an OpenAI-compatible chat-completions endpoint:
-
-- Gemini (primary): Google AI Studio free tier,
-  ``https://generativelanguage.googleapis.com/v1beta/openai``
-- Groq (fallback): GroqCloud free plan,
+- Gemini (primary): Google AI Studio free tier via Google's NATIVE
+  ``generateContent`` endpoint,
+  ``https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent``
+- Groq (fallback): GroqCloud free plan, OpenAI-compatible
   ``https://api.groq.com/openai/v1``
 
 Only the user's command text and the tool schemas are ever sent. API keys
 are passed in by the caller (from environment/.env), used solely in the
 auth header, and never logged or included in error messages.
 
-Auth styles differ per provider: Groq takes ``Authorization: Bearer``.
-Gemini must NOT: Google's newer AQ. auth keys reject Bearer on the
-OpenAI-compatible endpoint with HTTP 400 ("Multiple authentication
-credentials received" / "Invalid Auth key"), while the
-``x-goog-api-key`` header alone works for both AIza and AQ. keys.
+Auth differs per provider: Groq takes ``Authorization: Bearer``.
+Gemini uses the ``x-goog-api-key`` header on the native endpoint,
+which works for both legacy AIza keys and newer AQ. auth keys.
+Google's OpenAI-compatible endpoint is unusable with AQ. keys
+(Bearer => HTTP 400; x-goog-api-key alone => HTTP 400 "Missing or
+invalid Authorization header"), so it is not used.
 """
 
 from __future__ import annotations
@@ -90,8 +90,42 @@ def _extract_error_message(body: object) -> str:
     return ""
 
 
+def _post_json(provider_name, url, headers, body, timeout, transport):
+    """POST JSON, mapping transport/HTTP failures to ProviderError."""
+    try:
+        return transport(url, headers, json.dumps(body).encode("utf-8"), timeout)
+    except urllib.error.HTTPError as exc:
+        if exc.code == 429:
+            kind = "quota"
+        elif exc.code in (401, 403):
+            kind = "auth"
+        else:
+            kind = "http"
+        # Extract only the provider's error message for diagnostics.
+        # It is sanitised again before display; the raw body and the
+        # request (which carries the key) are never echoed.
+        message = ""
+        try:
+            raw_error = exc.read().decode("utf-8", "replace")
+            try:
+                message = _extract_error_message(json.loads(raw_error))
+            except ValueError:
+                message = raw_error.strip()[:300]
+        except Exception:
+            message = ""
+        detail = f"HTTP {exc.code}" + (f": {message}" if message else "")
+        raise ProviderError(provider_name, kind, detail, status=exc.code) from None
+    except TimeoutError:
+        raise ProviderError(provider_name, "timeout") from None
+    except urllib.error.URLError as exc:
+        kind = "timeout" if isinstance(exc.reason, TimeoutError) else "network"
+        raise ProviderError(provider_name, kind) from None
+    except OSError:
+        raise ProviderError(provider_name, "network") from None
+
+
 class OpenAICompatibleProvider:
-    """Chat-completions client shared by the Gemini and Groq adapters."""
+    """Chat-completions client (Groq adapter)."""
 
     def __init__(
         self,
@@ -102,7 +136,6 @@ class OpenAICompatibleProvider:
         timeout_seconds: float = 20.0,
         json_mode: bool = False,
         transport: Optional[Transport] = None,
-        auth_style: str = "bearer",  # "bearer" | "x-goog-api-key"
     ) -> None:
         self.name = name
         self.model = model
@@ -111,7 +144,6 @@ class OpenAICompatibleProvider:
         self._timeout = timeout_seconds
         self._json_mode = json_mode
         self._transport = transport or _urllib_transport
-        self._auth_style = auth_style
 
     def complete(self, system_prompt: str, user_prompt: str) -> str:
         body: dict = {
@@ -124,48 +156,14 @@ class OpenAICompatibleProvider:
         }
         if self._json_mode:
             body["response_format"] = {"type": "json_object"}
-        headers = {"Content-Type": "application/json"}
-        if self._auth_style == "x-goog-api-key":
-            # Gemini: key ONLY here, never also as Bearer (AQ. keys 400).
-            headers["x-goog-api-key"] = self._api_key
-        else:
-            headers["Authorization"] = f"Bearer {self._api_key}"
-        url = f"{self._base_url}/chat/completions"
-        try:
-            raw = self._transport(
-                url, headers, json.dumps(body).encode("utf-8"), self._timeout
-            )
-        except urllib.error.HTTPError as exc:
-            if exc.code == 429:
-                kind = "quota"
-            elif exc.code in (401, 403):
-                kind = "auth"
-            else:
-                kind = "http"
-            # Extract only the provider's error message for diagnostics.
-            # It is sanitised again before display; the raw body and the
-            # request (which carries the key) are never echoed.
-            message = ""
-            try:
-                raw_error = exc.read().decode("utf-8", "replace")
-                try:
-                    message = _extract_error_message(json.loads(raw_error))
-                except ValueError:
-                    message = raw_error.strip()[:300]
-            except Exception:
-                message = ""
-            detail = f"HTTP {exc.code}" + (f": {message}" if message else "")
-            raise ProviderError(
-                self.name, kind, detail, status=exc.code
-            ) from None
-        except TimeoutError:
-            raise ProviderError(self.name, "timeout") from None
-        except urllib.error.URLError as exc:
-            kind = "timeout" if isinstance(exc.reason, TimeoutError) else "network"
-            raise ProviderError(self.name, kind) from None
-        except OSError:
-            raise ProviderError(self.name, "network") from None
-
+        headers = {
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {self._api_key}",
+        }
+        raw = _post_json(
+            self.name, f"{self._base_url}/chat/completions",
+            headers, body, self._timeout, self._transport,
+        )
         try:
             data = json.loads(raw.decode("utf-8"))
             content = data["choices"][0]["message"]["content"]
@@ -176,19 +174,72 @@ class OpenAICompatibleProvider:
         return content
 
 
-class GeminiProvider(OpenAICompatibleProvider):
-    """Gemini free tier via Google AI Studio (primary brain)."""
+class GeminiProvider:
+    """Gemini free tier via Google's native generateContent endpoint.
 
-    def __init__(self, api_key: str, model: str, **kwargs) -> None:
-        super().__init__(
-            name="Gemini",
-            base_url="https://generativelanguage.googleapis.com/v1beta/openai",
-            api_key=api_key,
-            model=model,
-            json_mode=False,  # prompt-constrained JSON; validated locally
-            auth_style="x-goog-api-key",
-            **kwargs,
+    Native (not OpenAI-compatible) because AQ. auth keys fail on the
+    compatibility endpoint both with and without Bearer auth; the
+    native endpoint accepts them via ``x-goog-api-key``.
+    """
+
+    name = "Gemini"
+    _BASE = "https://generativelanguage.googleapis.com/v1beta/models"
+
+    def __init__(
+        self,
+        api_key: str,
+        model: str,
+        timeout_seconds: float = 20.0,
+        transport: Optional[Transport] = None,
+    ) -> None:
+        self.model = model
+        self._api_key = api_key
+        self._timeout = timeout_seconds
+        self._transport = transport or _urllib_transport
+
+    def complete(self, system_prompt: str, user_prompt: str) -> str:
+        body = {
+            "systemInstruction": {"parts": [{"text": system_prompt}]},
+            "contents": [
+                {"role": "user", "parts": [{"text": user_prompt}]}
+            ],
+            "generationConfig": {
+                "temperature": 0,
+                "responseMimeType": "application/json",
+            },
+        }
+        headers = {
+            "Content-Type": "application/json",
+            "x-goog-api-key": self._api_key,
+        }
+        url = f"{self._BASE}/{self.model}:generateContent"
+        raw = _post_json(
+            self.name, url, headers, body, self._timeout, self._transport
         )
+        try:
+            data = json.loads(raw.decode("utf-8"))
+        except (ValueError, AttributeError):
+            raise ProviderError(self.name, "bad_response") from None
+        if not isinstance(data, dict):
+            raise ProviderError(self.name, "bad_response")
+        candidates = data.get("candidates")
+        if isinstance(candidates, list) and candidates:
+            candidate = candidates[0] if isinstance(candidates[0], dict) else {}
+            parts = (candidate.get("content") or {}).get("parts") or []
+            text = "".join(
+                part["text"]
+                for part in parts
+                if isinstance(part, dict) and isinstance(part.get("text"), str)
+            )
+            if text.strip():
+                return text
+            finish = candidate.get("finishReason")
+            detail = f"empty reply (finishReason: {finish})" if finish else "empty reply"
+            raise ProviderError(self.name, "bad_response", detail)
+        feedback = data.get("promptFeedback") or {}
+        block = feedback.get("blockReason") if isinstance(feedback, dict) else None
+        detail = f"blocked (blockReason: {block})" if block else "empty reply"
+        raise ProviderError(self.name, "bad_response", detail)
 
 
 class GroqProvider(OpenAICompatibleProvider):

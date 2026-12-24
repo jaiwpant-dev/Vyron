@@ -23,8 +23,10 @@ Implemented and tested:
   natural Hinglish phrasing such as `vyron, calculator open karo bhai`.
   Known commands are always handled locally and never call the cloud.
 - Free-first LLM brain for free-form requests (Alpha 0.3): anything the
-  router does not recognise goes to Gemini's free tier (primary) or
-  Groq's free plan (fallback), which plans using only the registered
+  router does not recognise goes to Gemini's free tier (primary, via
+  Google's native `generateContent` endpoint, so both legacy AIza
+  and newer AQ. auth keys work) or Groq's free plan (fallback),
+  which plans using only the registered
   tools. Every planned step is validated against the tool registry
   before execution; invalid or unsupported plans are refused honestly
   and execute nothing. Only the command text and tool schemas are sent

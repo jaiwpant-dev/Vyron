@@ -224,36 +224,82 @@ class ProviderAdapterTests(unittest.TestCase):
             seen["headers"] = headers
             seen["body"] = json.loads(payload)
             return json.dumps(
-                {"choices": [{"message": {"content": '{"steps": []}'}}]}
+                {"candidates": [{"content": {"parts": [
+                    {"text": '{"steps":'}, {"text": " []}"}]},
+                    "finishReason": "STOP"}]}
             ).encode()
 
         provider = GeminiProvider(
             "secret-key", "gemini-test", transport=transport
         )
+        # Multi-part text is concatenated.
         self.assertEqual(provider.complete("sys", "user"), '{"steps": []}')
-        self.assertTrue(seen["url"].endswith("/chat/completions"))
-        # Gemini: x-goog-api-key only, never Bearer (AQ. keys reject it).
+        self.assertEqual(
+            seen["url"],
+            "https://generativelanguage.googleapis.com/v1beta/models/"
+            "gemini-test:generateContent",
+        )
+        # Native endpoint: x-goog-api-key only, never Bearer.
         self.assertEqual(seen["headers"]["x-goog-api-key"], "secret-key")
         self.assertNotIn("Authorization", seen["headers"])
-        self.assertEqual(seen["body"]["model"], "gemini-test")
+        self.assertEqual(
+            seen["body"]["systemInstruction"], {"parts": [{"text": "sys"}]}
+        )
+        self.assertEqual(
+            seen["body"]["contents"],
+            [{"role": "user", "parts": [{"text": "user"}]}],
+        )
+        self.assertEqual(
+            seen["body"]["generationConfig"],
+            {"temperature": 0, "responseMimeType": "application/json"},
+        )
 
-    def test_gemini_aq_key_uses_goog_header_and_groq_uses_bearer(self):
+    def test_gemini_aq_and_aiza_keys_and_groq_bearer(self):
         seen = {}
 
         def transport(url, headers, payload, timeout):
+            seen["url"] = url
             seen["headers"] = headers
+            if "generativelanguage" in url:
+                return json.dumps(
+                    {"candidates": [{"content": {"parts": [{"text": "ok"}]}}]}
+                ).encode()
             return json.dumps(
                 {"choices": [{"message": {"content": "ok"}}]}
             ).encode()
 
-        aq_key = "AQ." + "x" * 50
-        GeminiProvider(aq_key, "m", transport=transport).complete("s", "u")
-        self.assertEqual(seen["headers"]["x-goog-api-key"], aq_key)
-        self.assertNotIn("Authorization", seen["headers"])
+        for key in ("AQ." + "x" * 50, "AIza" + "y" * 35):
+            GeminiProvider(key, "m", transport=transport).complete("s", "u")
+            self.assertTrue(seen["url"].endswith("/models/m:generateContent"))
+            self.assertEqual(seen["headers"]["x-goog-api-key"], key)
+            self.assertNotIn("Authorization", seen["headers"])
 
         GroqProvider("gsk_secret", "m", transport=transport).complete("s", "u")
+        self.assertTrue(seen["url"].endswith("/chat/completions"))
         self.assertEqual(seen["headers"]["Authorization"], "Bearer gsk_secret")
         self.assertNotIn("x-goog-api-key", seen["headers"])
+
+    def test_gemini_blocked_and_empty_are_bad_response(self):
+        def blocked(url, headers, payload, timeout):
+            return json.dumps(
+                {"promptFeedback": {"blockReason": "SAFETY"}}
+            ).encode()
+
+        with self.assertRaises(ProviderError) as ctx:
+            GeminiProvider("k", "m", transport=blocked).complete("s", "u")
+        self.assertEqual(ctx.exception.kind, "bad_response")
+        self.assertIn("SAFETY", ctx.exception.detail)
+
+        def empty(url, headers, payload, timeout):
+            return json.dumps(
+                {"candidates": [{"content": {"parts": []},
+                                  "finishReason": "MAX_TOKENS"}]}
+            ).encode()
+
+        with self.assertRaises(ProviderError) as ctx:
+            GeminiProvider("k", "m", transport=empty).complete("s", "u")
+        self.assertEqual(ctx.exception.kind, "bad_response")
+        self.assertIn("MAX_TOKENS", ctx.exception.detail)
 
     def test_list_shaped_gemini_error_message_extracted(self):
         import io
