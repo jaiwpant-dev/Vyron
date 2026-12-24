@@ -10,10 +10,12 @@ from vyron.tools.app_launcher import AppLauncherAdapter, OpenAppTool
 from vyron.tools.registry import ToolRegistry
 
 HELP_TEXT = (
-    "I can currently: show this help ('help'), report status ('status'), "
-    "open Calculator ('open calculator' or 'calculator kholo'), and open "
-    "Notepad ('open notepad' or 'notepad kholo'). Voice and free-form "
-    "commands arrive in later versions."
+    "I can currently: show this help ('help', 'madad' or 'what can you "
+    "do'), report status ('status' or 'status batao'), open Calculator "
+    "('open calculator', 'calculator kholo', or just 'calculator'), and "
+    "open Notepad ('open notepad', 'notepad chalao', or just 'notepad'). "
+    "Natural phrasing works too, for example 'vyron, calculator open "
+    "karo bhai'. Voice and free-form commands arrive in later versions."
 )
 
 

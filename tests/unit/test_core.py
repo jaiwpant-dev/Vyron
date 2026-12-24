@@ -71,6 +71,51 @@ class TestRouter(unittest.TestCase):
     def test_unlisted_app_refused(self):
         self.assertFalse(route("open chrome").matched)
 
+    def test_help_variants(self):
+        for text in ["help me", "madad", "madad karo", "commands", "menu",
+                     "what can you do", "kya kar sakte ho",
+                     "vyron help", "hey vyron, madad karo bhai"]:
+            result = route(text)
+            self.assertTrue(result.matched, text)
+            self.assertEqual(result.tool_name, "help", text)
+
+    def test_status_variants(self):
+        for text in ["system status", "status batao", "stithi",
+                     "kya haal hai", "vyron status batao na"]:
+            result = route(text)
+            self.assertTrue(result.matched, text)
+            self.assertEqual(result.tool_name, "status", text)
+
+    def test_bare_app_name_opens(self):
+        for text, app in [("calculator", "calculator"), ("calc", "calculator"),
+                          ("notepad", "notepad")]:
+            result = route(text)
+            self.assertTrue(result.matched, text)
+            self.assertEqual(result.arguments["app_id"], app)
+
+    def test_natural_open_phrasing(self):
+        cases = [("calculator open karo bhai", "calculator"),
+                 ("vyron calculator kholo", "calculator"),
+                 ("open the calculator please", "calculator"),
+                 ("notepad chalao na", "notepad"),
+                 ("calc khol do", "calculator"),
+                 ("zara notepad kholo yaar", "notepad"),
+                 ("hey vyron, open notepad please", "notepad")]
+        for text, app in cases:
+            result = route(text)
+            self.assertTrue(result.matched, text)
+            self.assertEqual(result.arguments["app_id"], app, text)
+
+    def test_ambiguous_commands_refused(self):
+        for text in ["calculator aur notepad kholo",
+                     "open calculator and notepad",
+                     "calculator mein 2+2 karo",
+                     "notepad mein kuch likho",
+                     "help calculator"]:
+            result = route(text)
+            self.assertFalse(result.matched, text)
+            self.assertIn("calculator kholo", result.refusal)
+
 
 class TestRegistry(unittest.TestCase):
     def setUp(self):
