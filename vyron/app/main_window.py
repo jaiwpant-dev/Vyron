@@ -18,6 +18,12 @@ Alpha 0.11 adds the local wake word: a Wake word On/Off toggle
 "Waiting for wake word" orb state, silence auto-stop, and
 watchdog recovery so voice can never appear stuck.
 
+Alpha 0.11.1 voice deep-fix: a live microphone level bar (so a
+dead or muted microphone is visible immediately, not a spinning
+orb), a distinct Transcribing orb state with elapsed seconds,
+wake-word download progress in the panel, and honest stage
+messages for every voice failure.
+
 Alpha 0.10 is a layout-only polish: one calm column (header with orb,
 title, state pill and version; command row; tidy voice-controls row;
 primary Response panel; prominent confirmation panel when visible;
@@ -28,6 +34,8 @@ behaviour changes.
 
 from __future__ import annotations
 
+import math
+
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
@@ -37,6 +45,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QListWidget,
     QMainWindow,
+    QProgressBar,
     QPushButton,
     QVBoxLayout,
     QWidget,
@@ -123,6 +132,18 @@ class MainWindow(QMainWindow):
         self.voice_status_label.setObjectName("voiceStatus")
         self.voice_status_label.setWordWrap(True)
         self.voice_status_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        # Live microphone level (Alpha 0.11.1): the bar moves while
+        # recording or wake-listening, so "VYRON hears nothing" is
+        # visible at a glance instead of looking like a stuck orb.
+        self.mic_level_bar = QProgressBar()
+        self.mic_level_bar.setObjectName("micLevelBar")
+        self.mic_level_bar.setRange(0, 100)
+        self.mic_level_bar.setValue(0)
+        self.mic_level_bar.setTextVisible(False)
+        self.mic_level_bar.setFixedHeight(10)
+        self.mic_level_label = QLabel("Microphone level: -")
+        self.mic_level_label.setObjectName("micLevelLabel")
+        self.mic_level_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.input = QLineEdit()
         self.input.setPlaceholderText(
             "Type a command — help, status, calculator kholo, "
@@ -245,6 +266,8 @@ class MainWindow(QMainWindow):
         hero_layout.addWidget(self._hero_state)
         hero_layout.addWidget(hero_hint)
         hero_layout.addWidget(self.mic_button)
+        hero_layout.addWidget(self.mic_level_bar)
+        hero_layout.addWidget(self.mic_level_label)
         hero_layout.addWidget(self.voice_status_label)
         hero_layout.addWidget(self.wake_button)
         hero_layout.addWidget(self.wake_status_label)
@@ -316,6 +339,11 @@ class MainWindow(QMainWindow):
         self._wake_changed.connect(self._on_wake_changed)
         self._refresh_voice_status()
         self._refresh_wake_ui()
+        # ~10 Hz meter / elapsed ticker for voice stages.
+        self._voice_tick_timer = QTimer(self)
+        self._voice_tick_timer.setInterval(100)
+        self._voice_tick_timer.timeout.connect(self._voice_tick)
+        self._voice_tick_timer.start()
         if self._voice.state is VoiceState.WAKE_LISTENING:
             self._on_voice_state(VoiceState.WAKE_LISTENING.value)
         self.input.setFocus()
@@ -401,14 +429,28 @@ class MainWindow(QMainWindow):
 
     def _on_wake_changed(self, enabled: bool, message: str) -> None:
         self._refresh_wake_ui()
+        if not enabled and message:
+            # Failure/off reason stays visible under the toggle.
+            self.wake_status_label.setText("\u25cb " + message)
         self._log.addItem(message)
         self._log.scrollToBottom()
 
     def _on_voice_notice(self, message: str) -> None:
-        self.response.show_message("Ready", message)
+        if message.startswith(
+            ("Downloading", "Download interrupted", "Wake-word model")
+        ):
+            # Download progress must be visible, not a silent spin.
+            self.response.show_message("Wake word", message)
+            self._refresh_wake_ui()
+            self.wake_status_label.setText("\u25cb " + message)
+        elif message.startswith(("Listening.", "Wake word on.")):
+            self.response.show_message("Voice", message)
+            self._refresh_wake_ui()
+        else:
+            self.response.show_message("Ready", message)
+            self._refresh_wake_ui()
         self._log.addItem(message)
         self._log.scrollToBottom()
-        self._refresh_wake_ui()
 
     def _toggle_mute(self) -> None:
         self._voice.set_muted(not self._voice.muted)
@@ -420,6 +462,36 @@ class MainWindow(QMainWindow):
             if self._voice.muted
             else "Voice replies: On"
         )
+
+    def _voice_tick(self) -> None:
+        """Update the level bar and stage elapsed text (~10 Hz)."""
+        state = self._voice.state
+        if state in (VoiceState.RECORDING, VoiceState.WAKE_LISTENING):
+            level = self._voice.mic_level()
+            # Square-root scale: quiet speech still moves the bar.
+            percent = min(100, int(math.sqrt(max(0.0, level)) * 220))
+            self.mic_level_bar.setValue(percent)
+            hint = ""
+            if (
+                state is VoiceState.RECORDING
+                and level < 0.002
+                and self._voice.stage_elapsed() > 2.0
+            ):
+                hint = " - very quiet, check the microphone"
+            self.mic_level_label.setText(
+                f"Microphone level: {level:.3f}{hint}"
+            )
+        elif state is VoiceState.TRANSCRIBING:
+            elapsed = int(self._voice.stage_elapsed())
+            self._set_state_text(f"Transcribing\u2026 {elapsed}s")
+            self.mic_button.setText(f"Transcribing\u2026 {elapsed}s")
+            self.mic_level_bar.setValue(0)
+            self.mic_level_label.setText(
+                "Microphone level: - (transcribing)"
+            )
+        elif self.mic_level_bar.value() != 0:
+            self.mic_level_bar.setValue(0)
+            self.mic_level_label.setText("Microphone level: -")
 
     def _on_voice_state(self, state_value: str) -> None:
         try:
@@ -448,6 +520,11 @@ class MainWindow(QMainWindow):
                 "and then discarded.",
             )
         elif state is VoiceState.TRANSCRIBING:
+            # Distinct orb state (Alpha 0.11.1): previously the orb
+            # kept the Listening pulse, so transcribing looked
+            # exactly like still recording.
+            self.orb.set_state(SessionState.THINKING)
+            self._floating.set_state(SessionState.THINKING)
             self._set_state_text("Transcribing…")
             self.mic_button.setText("Transcribing…")
             self.mic_button.setEnabled(False)
@@ -465,15 +542,16 @@ class MainWindow(QMainWindow):
             if self.orb.state in (
                 SessionState.LISTENING,
                 SessionState.WAITING_FOR_WAKE_WORD,
+                SessionState.THINKING,
             ):
                 self.orb.set_state(SessionState.STANDBY)
                 self._floating.set_state(SessionState.STANDBY)
-            if self._state_label.text() in (
-                "Listening…",
-                "Transcribing…",
-                "Waiting for wake word",
+            if self._state_label.text().startswith(
+                ("Listening", "Transcribing", "Waiting for wake word")
             ):
                 self._set_state_text("Standby")
+            self.mic_level_bar.setValue(0)
+            self.mic_level_label.setText("Microphone level: -")
         self._refresh_wake_ui()
         # Re-apply the stylesheet so the [listening] property bites.
         self.mic_button.style().unpolish(self.mic_button)
@@ -500,10 +578,13 @@ class MainWindow(QMainWindow):
         elif self.orb.state in (
             SessionState.LISTENING,
             SessionState.WAITING_FOR_WAKE_WORD,
+            SessionState.THINKING,
         ):
             self.orb.set_state(SessionState.STANDBY)
             self._floating.set_state(SessionState.STANDBY)
             self._set_state_text("Standby")
+        self.mic_level_bar.setValue(0)
+        self.mic_level_label.setText("Microphone level: -")
         self._refresh_wake_ui()
 
     # -- events --------------------------------------------------------------

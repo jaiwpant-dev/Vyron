@@ -9,7 +9,21 @@ The core loop is: **understand → plan → permission check → execute →
 verify → report**. VYRON is an agent that does work, not a chatbot that
 only describes work.
 
-## Current status: Alpha 0.11.0 (local wake word, anti-stuck voice)
+## Current status: Alpha 0.11.1 (voice deep-fix)
+
+Alpha 0.11.1 is a voice deep-fix after a laptop report that the
+new UI arrived but voice did not listen and the orb only spun.
+The microphone now opens with a sample-rate fallback (many
+Windows devices reject the fixed 16 kHz rate VYRON used before;
+the device's native 44.1/48 kHz rate is resampled to 16 kHz), a
+live microphone level bar shows whether VYRON hears anything,
+silence detection adapts to the room noise floor, the wake-word
+model download shows progress with a stall timeout and one retry,
+repeated wake-word audio failures stop with an honest error
+instead of a deaf spinning orb, transcription errors include the
+provider's reason, and a self-test diagnostic
+(`python -m vyron.voice_check`, see Voice troubleshooting) reports
+the whole voice chain in paste-safe output.
 
 Alpha 0.11.0 adds hands-free voice: turn on the **Wake word**
 toggle and say **"hey VYRON"** — detection runs entirely on the
@@ -177,7 +191,7 @@ Install into the project virtual environment exactly as shown:
 installing into a different Python leaves voice and browser support
 missing inside VYRON even though the install "succeeded". Then start
 VYRON with **Fn+F5** (the **Run VYRON** launch configuration). The
-window title shows the version, for example `VYRON 0.11.0-alpha`.
+window title shows the version, for example `VYRON 0.11.1-alpha`.
 Under the Speak button, the voice line should read "Voice ready";
 if it does not, it names the exact fix. The install step is needed
 once whenever
@@ -348,12 +362,56 @@ lowercase names, `GOOGLE_API_KEY` alias, a bare pasted key, even a
   Chat is limited to brief greetings and small talk (`kaise ho`,
   `thank you`); open-ended conversation is not faked.
 
-## Alpha 0.11.0 exit test
+## Voice troubleshooting
+
+If voice does not listen, start with the built-in diagnostic. In
+the VS Code terminal, in the VYRON folder:
+
+```powershell
+.venv\Scripts\python.exe -m vyron.voice_check
+```
+
+It checks the sounddevice package, lists input devices and the
+default microphone, records two seconds locally to measure the
+microphone level (speak when prompted; the audio is measured in
+memory and discarded), and reports whether the Groq key, the
+wake-word engine and model, and Windows text-to-speech are
+present. The output never contains your API key and is safe to
+paste into a bug report. Use `--quick` to skip the recording.
+Exit code 0 means every core check passed.
+
+Then check, in order:
+
+1. **Level bar:** press **Speak** and talk. The microphone level
+   bar under the Speak button must move. If it stays flat, VYRON
+   is receiving silence: check the microphone is not muted, is
+   the Windows default input device (Settings > System > Sound),
+   and that desktop apps may use it (Settings > Privacy &
+   security > Microphone). The diagnostic's peak RMS line says
+   the same thing in numbers.
+2. **Voice ready line:** under the Speak button it must read
+   "Voice ready". If it names a missing Groq key, run
+   `.venv\Scripts\python.exe -m vyron.setup_brain --groq` and
+   restart VYRON. If it names missing microphone support, the
+   packages were installed into a different Python: run
+   `.venv\Scripts\python.exe -m pip install -r requirements.txt`
+   in the VYRON folder.
+3. **Wake word:** turning it on the first time downloads the
+   local model (about 17 MB) with a percentage in the Response
+   panel; a stalled download retries once and then explains
+   itself. If wake listening stops by itself, the panel says
+   why, and **Speak (F9)** keeps working regardless.
+4. **Transcription errors** include the provider's reason (for
+   example `HTTP 401: Invalid API Key`). A 401/403 means the
+   Groq key in `.env` is wrong or revoked; 429 means the free
+   quota is exhausted for now.
+
+## Alpha 0.11.1 exit test
 
 One-time after updating: `git pull`, then
 `.venv\Scripts\python.exe -m pip install -r requirements.txt`,
 then start VYRON with Fn+F5. The window title shows
-`VYRON 0.11.0-alpha` and the line under the Speak button reads
+`VYRON 0.11.1-alpha` and the line under the Speak button reads
 "Voice ready". The wake word starts **off** ("Wake word: Off",
 microphone closed).
 
@@ -370,12 +428,16 @@ microphone closed).
    confirm nothing was sent; ask again and press **Confirm** to send
    exactly once. (Use your own number or a test contact.)
 7. Press **Speak (F9)** and say `calculator kholo`, then pause:
-   recording stops by itself, the transcript runs like a typed
-   command, and a short summary (at most two sentences) is spoken.
+   the microphone level bar under the Speak button moves while
+   you speak, recording stops by itself, the orb shows
+   **Transcribing** with elapsed seconds, the transcript runs
+   like a typed command, and a short summary (at most two
+   sentences) is spoken.
    Toggle **Voice replies: Off** and confirm silence; toggle back
    on.
 8. Click **Wake word: Off** to turn it on. The first time, the
-   local model downloads (about 17 MB, one time only); then the orb
+   local model downloads (about 17 MB, one time only) with a
+   percentage in the Response panel; then the orb
    shows **Waiting for wake word** and the line under the toggle
    says it is listening on this device only. Say **"hey VYRON"**:
    VYRON answers "Yes?" and listens. Say `kaise ho` for a short
@@ -401,6 +463,7 @@ vyron/
   brain/             Free-first LLM planner (Gemini/Groq adapters)
   tools/             Allowlisted tools and the tool registry
   voice/             Recording, local wake word, Groq Whisper STT, Windows TTS
+  voice_check.py     Voice self-test diagnostic (python -m vyron.voice_check)
   storage/           SQLite history and preferences
   config/            Typed settings, .env loading, secret handling
 tests/

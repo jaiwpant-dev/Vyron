@@ -1,8 +1,14 @@
 """VYRON - a personal desktop-automation agent for Windows.
 
-Alpha 0.11.0: local "hey VYRON" wake word (off by default,
-on-device only), silence auto-stop, anti-stuck watchdogs, and short
-spoken replies, over the Alpha 0.10.2 hero-orb dashboard -
+Alpha 0.11.1: voice deep-fix - microphone sample-rate fallback
+with resampling (Windows devices that reject 16 kHz), live
+microphone level bar, adaptive silence threshold, wake-word
+download progress with stall timeout and retry, honest stage
+errors with hard timeouts, and a voice self-test diagnostic
+(python -m vyron.voice_check) - over Alpha 0.11.0 local
+"hey VYRON" wake word (off by default, on-device only), silence
+auto-stop, anti-stuck watchdogs, short spoken replies, and the
+Alpha 0.10.2 hero-orb dashboard -
 allowlisted apps, folders, websites, web search, system
 information, browser operation (YouTube play, first Google result,
 read current page), confirmation-gated inside actions (GitHub
@@ -12,5 +18,5 @@ voice (Groq Whisper speech-to-text, offline Windows
 text-to-speech), and brief greeting/chat replies.
 """
 
-__version__ = "0.11.0-alpha"
+__version__ = "0.11.1-alpha"
 __all__ = ["__version__"]

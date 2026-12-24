@@ -44,7 +44,7 @@ class Theme:
             SessionState.STANDBY: "#57b3a6",
             SessionState.WAITING_FOR_WAKE_WORD: "#2dd4bf",
             SessionState.LISTENING: "#2dd4bf",
-            SessionState.THINKING: "#5eead4",
+            SessionState.THINKING: "#7dd3fc",  # transcribing/thinking: distinct from listening teal
             SessionState.EXECUTING: "#2dd4bf",
             SessionState.REPORTING: "#2dd4bf",
             SessionState.STOPPED: "#f0b429",
@@ -269,6 +269,12 @@ class Theme:
         }}
         #heroHint {{ color: {self.text_muted}; font-size: {self.font_small_pt}pt; }}
         #voiceStatus {{ font-size: {self.font_small_pt}pt; color: {self.accent}; }}
+        #micLevelLabel {{ font-size: {self.font_small_pt}pt; color: {self.text_muted}; }}
+        #micLevelBar {{
+            background: {self.surface}; border: 1px solid {self.border};
+            border-radius: 5px;
+        }}
+        #micLevelBar::chunk {{ background: {self.accent}; border-radius: 4px; }}
         #voiceStatus[ready="false"] {{ color: {self.warning}; }}
         #subtitleLabel {{ color: {self.text_muted}; font-size: {self.font_small_pt}pt; }}
         #commandInput {{

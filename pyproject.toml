@@ -4,11 +4,11 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "vyron"
-version = "0.11.0a0"
+version = "0.11.1a0"
 description = "VYRON - a personal desktop-automation agent for Windows"
 readme = "README.md"
 requires-python = ">=3.11"
-dependencies = ["PySide6>=6.7", "playwright>=1.49,<2", "sounddevice>=0.4.7,<0.6"]
+dependencies = ["PySide6>=6.7", "playwright>=1.49,<2", "sounddevice>=0.4.7,<0.6", "sherpa-onnx>=1.10,<3"]
 
 [project.scripts]
 vyron = "vyron.main:main"

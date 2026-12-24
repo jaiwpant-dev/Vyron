@@ -22,6 +22,7 @@ header; it never appears in errors or logs.
 from __future__ import annotations
 
 import json
+import re
 import urllib.error
 import uuid
 from typing import Optional, Protocol
@@ -142,7 +143,8 @@ class GroqWhisperSTT:
                 GROQ_TRANSCRIPTIONS_URL, headers, payload, self._timeout
             )
         except urllib.error.HTTPError as exc:
-            raise self._map_http_error(exc.code) from None
+            detail = self._http_error_detail(exc)
+            raise self._map_http_error(exc.code, detail) from None
         except TimeoutError:
             raise SttError(
                 "timeout",
@@ -188,23 +190,62 @@ class GroqWhisperSTT:
             )
         return text.strip()
 
+    def _http_error_detail(self, exc) -> str:
+        """Short sanitised provider detail from an HTTP error body.
+
+        Alpha 0.11 discarded the body, so every failure looked the
+        same. The provider message (for example "Invalid API Key"
+        or a model error) is now shown, sanitised: the API key and
+        any bearer token are stripped, control characters removed,
+        and the text truncated.
+        """
+        try:
+            raw = exc.read(4096) if hasattr(exc, "read") else b""
+        except Exception:
+            raw = b""
+        if not raw:
+            return ""
+        text = ""
+        try:
+            data = json.loads(raw.decode("utf-8", "replace"))
+            if isinstance(data, dict):
+                error = data.get("error")
+                if isinstance(error, dict):
+                    text = str(error.get("message") or "")
+                if not text:
+                    text = str(
+                        data.get("message") or data.get("detail") or ""
+                    )
+        except (ValueError, AttributeError):
+            text = raw.decode("utf-8", "replace")
+        text = re.sub(r"<[^>]+>", " ", text)  # strip any HTML
+        if self._api_key:
+            text = text.replace(self._api_key, "[key hidden]")
+        text = re.sub(
+            r"(?i)bearer\s+[A-Za-z0-9._\-]+", "Bearer [hidden]", text
+        )
+        text = re.sub(r"[^\x20-\x7e]+", " ", text)
+        return " ".join(text.split())[:160]
+
     @staticmethod
-    def _map_http_error(code: int) -> SttError:
+    def _map_http_error(code: int, detail: str = "") -> SttError:
+        suffix = f" (HTTP {code}: {detail})" if detail else f" (HTTP {code})"
         if code in (401, 403):
             return SttError(
                 "auth",
-                "Groq rejected the API key for transcription. Check "
-                "the GROQ_API_KEY in your .env file (see the README), "
-                "or type the command.",
+                "Groq rejected the API key for transcription"
+                f"{suffix}. Check the GROQ_API_KEY in your .env "
+                "file (see the README), or type the command.",
             )
         if code == 429:
             return SttError(
                 "quota",
-                "The free Groq transcription quota is exhausted for "
-                "now. Please try again later, or type the command.",
+                "The free Groq transcription quota is exhausted "
+                f"for now{suffix}. Please try again later, or "
+                "type the command.",
             )
         return SttError(
             "http",
-            f"Transcription failed (HTTP {code}). Please try again, "
+            f"Transcription failed{suffix}. Please try again, "
             "or type the command.",
         )

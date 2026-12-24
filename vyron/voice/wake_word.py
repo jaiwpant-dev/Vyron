@@ -33,6 +33,12 @@ trigger a false wake. A false wake only opens a short command
 recording that times out on silence; it never runs anything by
 itself. Push-to-talk (Speak / F9) remains available at all times.
 
+Alpha 0.11.1 deep-fix: the microphone opens through the shared
+sample-rate fallback helper (many Windows devices reject 16 kHz),
+the model download reports progress with a stall timeout and one
+retry, and repeated audio-processing failures stop the detector
+with an honest error instead of leaving a deaf, spinning orb.
+
 The model archive (~17 MB) is downloaded once, on first enable, from
 the sherpa-onnx GitHub release, verified against a pinned SHA-256,
 and extracted (only the int8 files VYRON needs) into the per-user
@@ -43,13 +49,18 @@ from __future__ import annotations
 
 import array
 import hashlib
+import inspect
 import io
 import queue
 import tarfile
 import threading
+import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Callable, Optional, Protocol
+
+from vyron.voice.audio import MicOpenError, open_microphone, pcm_rms
 
 SAMPLE_RATE = 16000
 
@@ -122,42 +133,164 @@ def model_ready(data_dir: Path) -> bool:
     return all((directory / name).is_file() for name in _MODEL_FILES)
 
 
-def _download(url: str, timeout: float = 120.0) -> bytes:
+def _download(
+    url: str,
+    timeout: float = 60.0,
+    on_progress: Optional[Callable[[int, int], None]] = None,
+    opener: Optional[Callable] = None,
+) -> bytes:
+    """Download in chunks with a stall timeout and progress.
+
+    ``timeout`` is the per-read socket timeout: if no bytes arrive
+    for that long the download is treated as stalled and fails,
+    instead of hanging for minutes behind a spinning orb (the
+    Alpha 0.11 behaviour: one blocking 17 MB read, no progress).
+    ``on_progress(downloaded, total)`` fires as chunks arrive;
+    total is 0 when the server sends no Content-Length.
+    """
     request = urllib.request.Request(
         url, headers={"User-Agent": "VYRON wake-word model download"}
     )
-    with urllib.request.urlopen(request, timeout=timeout) as response:
-        return response.read()
+    open_url = opener or urllib.request.urlopen
+    chunks: list[bytes] = []
+    downloaded = 0
+    with open_url(request, timeout=timeout) as response:
+        try:
+            total = int(response.headers.get("Content-Length") or 0)
+        except Exception:
+            total = 0
+        while True:
+            chunk = response.read(65536)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            downloaded += len(chunk)
+            if on_progress is not None:
+                try:
+                    on_progress(downloaded, total)
+                except Exception:
+                    pass
+    return b"".join(chunks)
+
+
+def _call_downloader(downloader, url, on_progress, stall_timeout):
+    """Call a downloader, passing progress/timeout when supported.
+
+    Test fakes historically accept just ``(url)``; the real
+    :func:`_download` accepts ``(url, timeout, on_progress)``.
+    """
+    try:
+        params = list(inspect.signature(downloader).parameters.values())
+    except (TypeError, ValueError):
+        params = []
+    positional = [
+        p for p in params
+        if p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)
+    ]
+    names = {p.name for p in params}
+    kwargs = {}
+    if "on_progress" in names:
+        kwargs["on_progress"] = on_progress
+    if "timeout" in names:
+        kwargs["timeout"] = stall_timeout
+    if kwargs:
+        return downloader(url, **kwargs)
+    if len(positional) >= 2 or any(
+        p.kind == p.VAR_POSITIONAL for p in params
+    ):
+        return downloader(url, on_progress)
+    return downloader(url)
+
+
+def _download_failure_reason(exc: Exception) -> str:
+    if isinstance(exc, urllib.error.HTTPError):
+        return f"HTTP {exc.code}"
+    if isinstance(exc, (TimeoutError,)):
+        return "the connection stalled"
+    reason = getattr(exc, "reason", None)
+    if isinstance(reason, TimeoutError):
+        return "the connection stalled"
+    text = " ".join(str(reason or exc).split())[:100]
+    return text or type(exc).__name__
 
 
 def ensure_model(
     data_dir: Path,
-    downloader: Callable[[str], bytes] = _download,
+    downloader: Callable = _download,
     on_status: Optional[Callable[[str], None]] = None,
+    stall_timeout: float = 60.0,
+    attempts: int = 2,
 ) -> Path:
     """Return the local model directory, downloading it once if needed.
 
     The archive is hash-verified before anything is extracted, and
     only the four files VYRON loads are written, under fixed names,
     so a hostile archive cannot write outside the model directory.
+    Download progress is reported through ``on_status`` as a
+    percentage, a stalled connection fails after ``stall_timeout``
+    seconds without data, and one automatic retry is made before
+    giving up with an honest message.
     """
     directory = model_dir_for(data_dir)
     if model_ready(data_dir):
         _write_keywords(directory)
         return directory
-    if on_status is not None:
-        on_status(
+
+    def status(message: str) -> None:
+        if on_status is not None:
+            try:
+                on_status(message)
+            except Exception:
+                pass
+
+    last_percent = [-10]
+
+    def on_progress(downloaded: int, total: int) -> None:
+        if total > 0:
+            percent = int(downloaded * 100 / total)
+            if percent >= last_percent[0] + 5 or percent >= 100:
+                last_percent[0] = percent
+                status(
+                    "Downloading the local wake-word model: "
+                    f"{percent}% ({downloaded / 1048576:.1f} of "
+                    f"{total / 1048576:.1f} MB, one time only)..."
+                )
+        elif downloaded and downloaded % (2 * 1048576) < 65536:
+            status(
+                "Downloading the local wake-word model: "
+                f"{downloaded / 1048576:.1f} MB so far..."
+            )
+
+    archive: Optional[bytes] = None
+    last_error: Optional[Exception] = None
+    for attempt in range(1, max(1, attempts) + 1):
+        status(
             "Downloading the local wake-word model (about 17 MB, "
             "one time only)..."
+            if attempt == 1
+            else "Download interrupted; retrying once..."
         )
-    try:
-        archive = downloader(MODEL_URL)
-    except Exception:
+        last_percent[0] = -10
+        try:
+            archive = _call_downloader(
+                downloader, MODEL_URL, on_progress, stall_timeout
+            )
+            break
+        except Exception as exc:  # network, stall, HTTP, ...
+            last_error = exc
+            archive = None
+    if archive is None:
+        reason = (
+            _download_failure_reason(last_error)
+            if last_error is not None else "unknown error"
+        )
         raise WakeWordError(
-            "I could not download the wake-word model. Check your "
-            "internet connection and turn the wake word on again. "
-            "Push-to-talk (Speak / F9) still works."
-        ) from None
+            "I could not download the wake-word model "
+            f"({reason}). Check your internet connection and turn "
+            "the wake word on again. Push-to-talk (Speak / F9) "
+            "still works."
+        )
+    status("Wake-word model downloaded; verifying it...")
     if hashlib.sha256(archive).hexdigest() != MODEL_SHA256:
         raise WakeWordError(
             "The downloaded wake-word model did not pass its "
@@ -191,6 +324,7 @@ def ensure_model(
     for name, data in extracted.items():
         (directory / name).write_bytes(data)
     _write_keywords(directory)
+    status("Wake-word model ready.")
     return directory
 
 
@@ -221,14 +355,27 @@ class SherpaWakeWordDetector:
         data_dir: Path,
         spotter_factory: Optional[Callable[[Path], object]] = None,
         stream_factory: Optional[Callable[[Callable], object]] = None,
-        downloader: Callable[[str], bytes] = _download,
+        downloader: Callable = _download,
         on_status: Optional[Callable[[str], None]] = None,
+        on_error: Optional[Callable[[str], None]] = None,
+        sounddevice_module=None,
+        max_consecutive_errors: int = 10,
     ) -> None:
         self._data_dir = Path(data_dir)
         self._spotter_factory = spotter_factory
         self._stream_factory = stream_factory
         self._downloader = downloader
         self.on_status = on_status
+        # Called (worker thread) when listening stops by itself
+        # after repeated audio-processing failures, so the UI can
+        # show the reason instead of spinning forever.
+        self.on_error = on_error
+        self._sd_module = sounddevice_module
+        self._max_consecutive_errors = max(1, int(max_consecutive_errors))
+        self.open_result = None
+        self._recent_rms = 0.0
+        self._last_audio_at: Optional[float] = None
+        self._chunks_received = 0
         self._running = False
         self._stop_event = threading.Event()
         self._queue: "queue.Queue[bytes]" = queue.Queue(maxsize=64)
@@ -249,7 +396,7 @@ class SherpaWakeWordDetector:
                 import sherpa_onnx  # noqa: F401
             except Exception:
                 return False, _INSTALL_FIX
-        if self._stream_factory is None:
+        if self._stream_factory is None and self._sd_module is None:
             try:
                 import sounddevice  # noqa: F401
             except Exception:
@@ -294,14 +441,32 @@ class SherpaWakeWordDetector:
         # is never kept.
         self._drain_queue()
         try:
-            self._stream = (
-                self._stream_factory(self._audio_callback)
-                if self._stream_factory is not None
-                else self._open_microphone()
-            )
-            self._stream.start()
+            if self._stream_factory is not None:
+                self._stream = self._stream_factory(
+                    self._audio_callback
+                )
+                self._stream.start()
+            else:
+                # Shared fallback helper: 16 kHz first, then the
+                # device native rate resampled to 16 kHz. The
+                # returned stream is already started.
+                self._stream = self._open_microphone()
         except WakeWordError:
+            self._stream = None
             raise
+        except MicOpenError as exc:
+            self._stream = None
+            raise WakeWordError(
+                "I could not open the microphone for wake-word "
+                f"listening at any sample rate ({exc}). Check "
+                "that a microphone is connected, set as the "
+                "Windows default input device, and that Windows "
+                "allows desktop apps to use it (Settings > "
+                "Privacy & security > Microphone). Run "
+                "'.venv\\Scripts\\python.exe -m "
+                "vyron.voice_check' for a full diagnosis. "
+                "Push-to-talk (Speak / F9) still works."
+            ) from None
         except Exception:
             self._stream = None
             raise WakeWordError(
@@ -311,6 +476,9 @@ class SherpaWakeWordDetector:
                 "(Settings > Privacy & security > Microphone). "
                 "Push-to-talk (Speak / F9) still works."
             ) from None
+        self._recent_rms = 0.0
+        self._chunks_received = 0
+        self._last_audio_at = None
         self._running = True
         self._worker = threading.Thread(
             target=self._worker_loop, name="vyron-wake-word", daemon=True
@@ -351,6 +519,9 @@ class SherpaWakeWordDetector:
             chunk = bytes(indata)
         except Exception:
             return
+        self._recent_rms = pcm_rms(chunk)
+        self._last_audio_at = time.monotonic()
+        self._chunks_received += 1
         try:
             self._queue.put_nowait(chunk)
         except queue.Full:
@@ -360,7 +531,21 @@ class SherpaWakeWordDetector:
             except Exception:
                 pass
 
+    def recent_rms(self) -> float:
+        """RMS level of the latest standby audio chunk (UI meter)."""
+        return self._recent_rms if self._running else 0.0
+
+    @property
+    def chunks_received(self) -> int:
+        return self._chunks_received
+
     def _worker_loop(self) -> None:
+        # Alpha 0.11 swallowed every processing exception forever:
+        # the thread stayed alive but deaf, orb pulsing, nothing
+        # ever heard and no error shown. Now repeated failures
+        # stop the detector and report honestly.
+        consecutive_errors = 0
+        last_error: Optional[Exception] = None
         while not self._stop_event.is_set():
             try:
                 chunk = self._queue.get(timeout=0.2)
@@ -368,13 +553,40 @@ class SherpaWakeWordDetector:
                 continue
             try:
                 detected = self.process_pcm(chunk)
-            except Exception:
+                consecutive_errors = 0
+            except Exception as exc:
                 detected = None
+                consecutive_errors += 1
+                last_error = exc
+                if consecutive_errors >= self._max_consecutive_errors:
+                    self._fail_from_worker(last_error)
+                    return
             if detected and not self._stop_event.is_set():
                 try:
                     self._on_detected()
                 except Exception:
                     pass
+
+    def _fail_from_worker(self, error: Optional[Exception]) -> None:
+        detail = (
+            f"{type(error).__name__}: "
+            + " ".join(str(error).split())[:100]
+            if error is not None else "unknown error"
+        )
+        message = (
+            "Wake-word listening stopped because audio processing "
+            f"kept failing ({detail}). Push-to-talk (Speak / F9) "
+            "still works. Run '.venv\\Scripts\\python.exe -m "
+            "vyron.voice_check' and share its output, or turn the "
+            "wake word on again to retry."
+        )
+        self.stop()
+        callback = self.on_error or self.on_status
+        if callback is not None:
+            try:
+                callback(message)
+            except Exception:
+                pass
 
     def process_pcm(self, pcm: bytes) -> Optional[str]:
         """Feed one PCM chunk to the spotter; return the keyword hit."""
@@ -415,12 +627,13 @@ class SherpaWakeWordDetector:
         )
 
     def _open_microphone(self):
-        import sounddevice
+        if self._sd_module is not None:
+            sd = self._sd_module
+        else:
+            import sounddevice as sd
 
-        return sounddevice.RawInputStream(
-            samplerate=SAMPLE_RATE,
-            channels=1,
-            dtype="int16",
-            blocksize=1600,  # 100 ms chunks
-            callback=self._audio_callback,
+        result = open_microphone(
+            sd, self._audio_callback, target_rate=SAMPLE_RATE
         )
+        self.open_result = result
+        return result.stream

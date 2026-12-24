@@ -1,4 +1,4 @@
-"""Voice layer: push-to-talk and local wake word (Alpha 0.11).
+"""Voice layer: push-to-talk and local wake word (Alpha 0.11.1).
 
 Recording (sounddevice), Groq Whisper speech-to-text for commands
 only, offline Windows text-to-speech for short replies, and local

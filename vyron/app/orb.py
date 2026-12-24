@@ -87,7 +87,15 @@ class OrbWidget(QWidget):
             colour = QColor(THEME.orb_colours[self._state])
         side = min(self.width(), self.height())
         centre = side / 2.0
-        pulse = 0.5 + 0.5 * math.sin(self._phase) if self._state in _ACTIVE else 0.35
+        # Waiting-for-wake-word breathes slowly and shallowly so it
+        # never looks like a stuck spinner (Alpha 0.11.1); thinking
+        # (transcribing) pulses fastest.
+        if self._state is SessionState.WAITING_FOR_WAKE_WORD:
+            pulse = 0.35 + 0.15 * math.sin(self._phase * 0.4)
+        elif self._state in _ACTIVE:
+            pulse = 0.5 + 0.5 * math.sin(self._phase)
+        else:
+            pulse = 0.35
 
         # Ambient glow halo.
         halo = QRadialGradient(centre, centre, centre)
@@ -111,7 +119,13 @@ class OrbWidget(QWidget):
         tick_colour = QColor(colour); tick_colour.setAlpha(150)
         painter.setPen(QPen(tick_colour, 2))
         r_out, r_in = centre * 0.99, centre * 0.93
-        offset = self._phase * 0.35 if self._state in _ACTIVE else 0.0
+        spin = {
+            SessionState.WAITING_FOR_WAKE_WORD: 0.04,
+            SessionState.LISTENING: 0.15,
+            SessionState.THINKING: 0.45,
+            SessionState.EXECUTING: 0.25,
+        }.get(self._state, 0.0)
+        offset = self._phase * spin
         for i in range(36):
             if i % 3 == 2:
                 continue

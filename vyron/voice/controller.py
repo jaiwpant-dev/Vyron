@@ -37,8 +37,27 @@ from vyron.voice.wake_word import WakeWordDetector, WakeWordError
 # A WAV header is 44 bytes; anything at/below ~0.2s of 16 kHz mono
 # audio cannot contain a command.
 _MIN_WAV_BYTES = 44 + 16000 * 2 // 5
-# RMS level (0..1) that counts as speech for silence detection.
+# RMS level (0..1) that counts as speech before calibration, and
+# the bounds for the adaptive threshold (Alpha 0.11.1). A fixed
+# threshold failed both ways on real laptops: a quiet microphone
+# never reached it (recording cancelled as "no speech") and a
+# noisy room never fell below it (recording ran to the hard cap).
 _SPEECH_RMS = 0.012
+_MIN_SPEECH_RMS = 0.004
+_MAX_SPEECH_RMS = 0.05
+_CALIBRATION_SECONDS = 0.5
+
+
+def adaptive_speech_threshold(noise_floor: float) -> float:
+    """Speech threshold from the measured room noise floor.
+
+    Three times the floor, bounded so a silent room still hears a
+    quiet voice and a loud room does not demand shouting.
+    """
+    return min(
+        _MAX_SPEECH_RMS,
+        max(_MIN_SPEECH_RMS, noise_floor * 3.0),
+    )
 
 
 class VoiceState(str, Enum):
@@ -66,6 +85,7 @@ class VoiceController:
         push_no_speech_seconds: float = 15.0,
         wake_cooldown_seconds: float = 3.0,
         wake_reply_delay: float = 0.6,
+        wake_start_timeout: float = 240.0,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._recorder = recorder
@@ -79,6 +99,7 @@ class VoiceController:
         self._wake_no_speech = max(1.0, float(wake_no_speech_seconds))
         self._push_no_speech = max(1.0, float(push_no_speech_seconds))
         self._wake_cooldown = max(0.0, float(wake_cooldown_seconds))
+        self._wake_start_timeout = max(1.0, float(wake_start_timeout))
         self._wake_reply_delay = max(0.0, float(wake_reply_delay))
         self._clock = clock
         self.muted = muted
@@ -97,6 +118,12 @@ class VoiceController:
         self._pending_wake_recording = False
         self._last_detection = -1e18
         self._silence_stop = threading.Event()
+        self._state_since = clock()
+        self._wake_start_timer = None
+        self._wake_start_generation = 0
+        # Adaptive silence detection state (for UI/tests).
+        self.noise_floor = 0.0
+        self.speech_threshold = _SPEECH_RMS
         # UI callbacks; assigned by the window. Called from worker
         # threads, so the UI must marshal them onto its own thread
         # (MainWindow does this with Qt signals).
@@ -107,6 +134,14 @@ class VoiceController:
         self.on_wake_change: Callable[[bool, str], None] = (
             lambda enabled, message: None
         )
+        # A detector that stops by itself (repeated audio failures)
+        # reports here so the UI leaves WAKE_LISTENING with the
+        # reason in the panel; Speak keeps working.
+        if wake_detector is not None:
+            try:
+                wake_detector.on_error = self._on_detector_failure
+            except Exception:
+                pass
 
     @property
     def state(self) -> VoiceState:
@@ -123,6 +158,23 @@ class VoiceController:
     @property
     def wake_available(self) -> bool:
         return self._wake_detector is not None
+
+    def mic_level(self) -> float:
+        """Current microphone RMS level (0..1) for the UI meter."""
+        try:
+            if self._state is VoiceState.RECORDING:
+                recent = getattr(self._recorder, "recent_rms", None)
+                return float(recent()) if callable(recent) else 0.0
+            if self._state is VoiceState.WAKE_LISTENING:
+                recent = getattr(self._wake_detector, "recent_rms", None)
+                return float(recent()) if callable(recent) else 0.0
+        except Exception:
+            return 0.0
+        return 0.0
+
+    def stage_elapsed(self) -> float:
+        """Seconds spent in the current voice state."""
+        return max(0.0, self._clock() - self._state_since)
 
     # -- status --------------------------------------------------------------
 
@@ -173,6 +225,7 @@ class VoiceController:
 
     def _set_state(self, state: VoiceState) -> None:
         self._state = state
+        self._state_since = self._clock()
         try:
             self.on_state_change(state)
         except Exception:
@@ -261,6 +314,38 @@ class VoiceController:
         # If a command is in flight, listening starts when it ends.
         return True
 
+    def _on_detector_failure(self, message: str) -> None:
+        """Detector stopped by itself: leave WAKE_LISTENING honestly."""
+        self._wake_enabled = False
+        with self._lock:
+            if self._state is VoiceState.WAKE_LISTENING:
+                self._set_state(VoiceState.IDLE)
+        self._fail(message)
+        self._wake_changed(message)
+
+    def _wake_start_watchdog(self, generation: int) -> None:
+        if generation != self._wake_start_generation:
+            return
+        if not self._wake_starting or not self._wake_enabled:
+            return
+        # Hard timeout: model download / engine start must never
+        # leave the orb spinning with no explanation. The start
+        # thread may still finish later; its result is discarded
+        # (generation check) and the microphone closed again.
+        self._wake_start_generation += 1
+        self._wake_enabled = False
+        with self._lock:
+            if self._state is VoiceState.WAKE_LISTENING:
+                self._set_state(VoiceState.IDLE)
+        message = (
+            "Wake-word listening took too long to start, so I "
+            "stopped waiting. Check your internet connection "
+            "(the model downloads once) and turn the wake word "
+            "on again. Push-to-talk (Speak / F9) still works."
+        )
+        self._fail(message)
+        self._wake_changed(message)
+
     def _start_detector_async(self) -> None:
         if self._wake_detector is None or self._wake_starting:
             return
@@ -270,6 +355,15 @@ class VoiceController:
                     self._set_state(VoiceState.WAKE_LISTENING)
             return
         self._wake_starting = True
+        self._wake_start_generation += 1
+        generation = self._wake_start_generation
+        try:
+            self._wake_start_timer = self._make_timer(
+                self._wake_start_timeout,
+                lambda: self._wake_start_watchdog(generation),
+            )
+        except Exception:
+            self._wake_start_timer = None
 
         def run() -> None:
             error = None
@@ -283,6 +377,15 @@ class VoiceController:
                     "Push-to-talk (Speak / F9) still works."
                 )
             self._wake_starting = False
+            self._cancel(self._wake_start_timer)
+            self._wake_start_timer = None
+            if generation != self._wake_start_generation:
+                # Timed out (or superseded) while starting: close
+                # the microphone again; retry if re-enabled since.
+                self._stop_detector()
+                if self._wake_enabled:
+                    self._start_detector_async()
+                return
             if error is not None:
                 self._wake_enabled = False
                 with self._lock:
@@ -299,6 +402,12 @@ class VoiceController:
             with self._lock:
                 if self._state is VoiceState.IDLE:
                     self._set_state(VoiceState.WAKE_LISTENING)
+            opened = getattr(self._wake_detector, "open_result", None)
+            if opened is not None and opened.sample_rate != 16000:
+                self._notice(
+                    "Wake word on. " + opened.describe.capitalize()
+                    + ". Say 'hey VYRON', then your command."
+                )
             self._wake_changed(
                 "Wake word on. Say 'hey VYRON', then your command."
             )
@@ -424,6 +533,11 @@ class VoiceController:
                 "still work."
             )
             return False
+        opened = getattr(self._recorder, "open_result", None)
+        if opened is not None and opened.sample_rate != 16000:
+            self._notice(
+                "Listening. " + opened.describe.capitalize() + "."
+            )
         try:
             self._timer = self._make_timer(
                 self._max_seconds, self._auto_stop
@@ -463,6 +577,10 @@ class VoiceController:
         def monitor() -> None:
             started = self._clock()
             last_speech: Optional[float] = None
+            calibration: list[float] = []
+            threshold = _SPEECH_RMS
+            self.noise_floor = 0.0
+            self.speech_threshold = threshold
             while not self._silence_stop.wait(0.1):
                 if self._state is not VoiceState.RECORDING:
                     return
@@ -471,13 +589,27 @@ class VoiceController:
                 except Exception:
                     return
                 now = self._clock()
-                if level >= _SPEECH_RMS:
+                elapsed = now - started
+                if elapsed <= _CALIBRATION_SECONDS:
+                    # Measure the room first. The quietest sample
+                    # approximates the noise floor even if the user
+                    # starts speaking immediately; loud speech
+                    # during calibration still counts as speech.
+                    calibration.append(level)
+                    floor = min(calibration)
+                    self.noise_floor = floor
+                    threshold = adaptive_speech_threshold(floor)
+                    self.speech_threshold = threshold
+                    if level >= _SPEECH_RMS:
+                        last_speech = now
+                    continue
+                if level >= threshold:
                     last_speech = now
                 elif last_speech is not None:
                     if now - last_speech >= self._silence_seconds:
                         self.stop_recording()
                         return
-                elif now - started >= no_speech_limit:
+                elif elapsed >= no_speech_limit:
                     self._cancel_recording_no_speech(wake_initiated)
                     return
 
@@ -507,7 +639,12 @@ class VoiceController:
         else:
             self._fail(
                 "I did not hear anything, so I stopped listening. "
-                "Press Speak and try again, or type the command."
+                "Watch the microphone level bar while speaking: "
+                "if it stays flat, check the Windows default "
+                "input device and microphone privacy settings, "
+                "or run '.venv\\Scripts\\python.exe -m "
+                "vyron.voice_check'. Press Speak and try again, "
+                "or type the command."
             )
         self._resume_wake_if_enabled()
 

@@ -116,12 +116,14 @@ class WindowsSpeechTTS:
         powershell: str = "powershell.exe",
         max_seconds: float = _MAX_SPEECH_SECONDS,
         timer_factory: Callable = threading.Timer,
+        write_timeout: float = 2.0,
     ) -> None:
         self._popen = popen_factory
         self._platform = platform
         self._powershell = powershell
         self._max_seconds = max(1.0, float(max_seconds))
         self._timer_factory = timer_factory
+        self._write_timeout = max(0.05, float(write_timeout))
         self._process: Optional[subprocess.Popen] = None
         self._kill_timer = None
 
@@ -157,15 +159,9 @@ class WindowsSpeechTTS:
         except OSError:
             return False
         self._process = process
-        try:
-            # Text travels on stdin only - never in argv or script.
-            process.stdin.write(text.encode("utf-8"))
-            process.stdin.close()
-        except (OSError, ValueError):
-            self.stop()
-            return False
-        # Watchdog: terminate a synthesiser that runs too long, so
-        # speech can never appear stuck.
+        # Watchdog first (Alpha 0.11.1): the kill timer starts
+        # before anything can block, so even a child that hangs
+        # reading stdin is terminated instead of hanging speech.
         try:
             timer = self._timer_factory(self._max_seconds, self.stop)
             timer.daemon = True
@@ -173,6 +169,27 @@ class WindowsSpeechTTS:
             timer.start()
         except Exception:
             self._kill_timer = None
+        # Text travels on stdin only - never in argv or script.
+        # The write runs on a daemon thread with a hard timeout:
+        # a synthesiser that never reads stdin must not block the
+        # announce worker (and with it, later replies) forever.
+        write_error: list[Exception] = []
+
+        def write_text() -> None:
+            try:
+                process.stdin.write(text.encode("utf-8"))
+                process.stdin.close()
+            except (OSError, ValueError) as exc:
+                write_error.append(exc)
+
+        writer = threading.Thread(
+            target=write_text, name="vyron-tts-write", daemon=True
+        )
+        writer.start()
+        writer.join(self._write_timeout)
+        if writer.is_alive() or write_error:
+            self.stop()  # terminates the hung child, unblocking it
+            return False
         return True
 
     def stop(self) -> None:
