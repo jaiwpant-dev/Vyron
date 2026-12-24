@@ -28,7 +28,9 @@ class VyronEngine:
         bus: Optional[EventBus] = None,
         planner: Optional[Planner] = None,
         on_task_change=None,
+        brain_status=None,
     ) -> None:
+        self._brain_status = brain_status
         self.registry = registry
         self.bus = bus or EventBus()
         self._planner = planner or DeterministicPlanner(registry)
@@ -144,11 +146,14 @@ class VyronEngine:
         active = self.active_task
         queued = len(self.queued_tasks())
         tools = ", ".join(sorted(s.name for s in self.registry.list_specs()))
-        return (
+        summary = (
             f"VYRON {__version__} is {self._session_state.value}. "
             f"Active task: {active.original_request if active else 'none'}. "
             f"Queued tasks: {queued}. Available tools: {tools}."
         )
+        if self._brain_status is not None:
+            summary += " " + self._brain_status()
+        return summary
 
     def shutdown(self) -> None:
         self._runner.shutdown()

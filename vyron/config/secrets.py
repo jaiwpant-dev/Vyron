@@ -1,8 +1,9 @@
-"""Secret loading for later phases (free-tier API keys).
+"""Secret loading for the free-tier brain API keys (Alpha 0.3).
 
-Keys come from environment variables only. They are never written to
-source, logs, the database, or the UI, and never printed. Alpha 0.2 needs
-no keys at all.
+Keys come from environment variables or the local .env file only. They
+are never written to source, logs, the database, or the UI, and never
+printed. VYRON runs fine with no keys: built-in commands still work and
+free-form requests explain that the brain is not configured.
 """
 
 from __future__ import annotations
@@ -17,7 +18,10 @@ def get_secret(name: str) -> Optional[str]:
     if name not in _KNOWN_KEYS:
         raise ValueError(f"Unknown secret name: {name}")
     value = os.environ.get(name, "").strip()
-    return value or None
+    # Treat untouched .env.example placeholders as "not configured".
+    if not value or value.startswith(("your-", "paste-", "<")):
+        return None
+    return value
 
 
 def has_secret(name: str) -> bool:

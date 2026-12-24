@@ -4,11 +4,48 @@ from __future__ import annotations
 
 import sys
 
+from vyron.brain.planner import BrainPlanner
+from vyron.brain.providers import ChatProvider, GeminiProvider, GroqProvider
+from vyron.config.secrets import get_secret
 from vyron.config.settings import Settings
 from vyron.core.engine import VyronEngine
 from vyron.storage.db import Database
 from vyron.storage.repositories import TaskRepository
-from vyron.tools.builtin import build_default_registry
+from vyron.tools.builtin import (
+    HELP_TEXT_NO_BRAIN,
+    HELP_TEXT_WITH_BRAIN,
+    build_default_registry,
+)
+
+
+def build_providers(settings: Settings) -> list[ChatProvider]:
+    """Configured brain providers, in order. Missing keys are skipped.
+
+    Keys come from the environment/.env only and are never logged.
+    With no keys the list is empty and VYRON runs on built-in commands.
+    """
+    available: dict[str, ChatProvider] = {}
+    gemini_key = get_secret("GEMINI_API_KEY")
+    if gemini_key:
+        available["gemini"] = GeminiProvider(
+            gemini_key,
+            settings.gemini_model,
+            timeout_seconds=settings.brain_timeout_seconds,
+        )
+    groq_key = get_secret("GROQ_API_KEY")
+    if groq_key:
+        available["groq"] = GroqProvider(
+            groq_key,
+            settings.groq_model,
+            timeout_seconds=settings.brain_timeout_seconds,
+        )
+    providers: list[ChatProvider] = []
+    for name in settings.brain_providers.split(","):
+        provider = available.pop(name.strip().lower(), None)
+        if provider is not None:
+            providers.append(provider)
+    providers.extend(available.values())  # any configured but unlisted
+    return providers
 
 
 def build_engine(settings: Settings | None = None) -> VyronEngine:
@@ -24,13 +61,26 @@ def build_engine(settings: Settings | None = None) -> VyronEngine:
         engine = engine_holder.get("engine")
         return engine.status_summary() if engine else "VYRON core is running."
 
-    registry = build_default_registry(status_provider=status_provider)
+    providers = build_providers(settings)
+
+    def help_provider() -> str:
+        return HELP_TEXT_WITH_BRAIN if providers else HELP_TEXT_NO_BRAIN
+
+    registry = build_default_registry(
+        status_provider=status_provider, help_provider=help_provider
+    )
+    planner = BrainPlanner(registry, providers)
 
     def on_task_change(task) -> None:
         if repository is not None:
             repository.save_task(task)
 
-    engine = VyronEngine(registry, on_task_change=on_task_change)
+    engine = VyronEngine(
+        registry,
+        planner=planner,
+        on_task_change=on_task_change,
+        brain_status=planner.status_text,
+    )
     engine_holder["engine"] = engine
     if repository is not None:
         engine.bus.subscribe(repository.save_event)

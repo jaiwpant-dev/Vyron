@@ -9,7 +9,7 @@ The core loop is: **understand → plan → permission check → execute →
 verify → report**. VYRON is an agent that does work, not a chatbot that
 only describes work.
 
-## Current status: Alpha 0.2 (reliable local core)
+## Current status: Alpha 0.3 (free-first LLM brain)
 
 Implemented and tested:
 
@@ -19,9 +19,17 @@ Implemented and tested:
 - Allowlisted tool registry with typed argument validation. A capability
   exists only if a tool is registered; unregistered tools are denied.
 - Deterministic command router (no API call, works offline):
-  `help`, `status`, `open calculator`, `open notepad`, including basic
-  Hinglish phrasing such as `calculator kholo` and `notepad kholo`.
-  Unknown commands are refused honestly and trigger no action.
+  `help`, `status`, `open calculator`, `open notepad`, including
+  natural Hinglish phrasing such as `vyron, calculator open karo bhai`.
+  Known commands are always handled locally and never call the cloud.
+- Free-first LLM brain for free-form requests (Alpha 0.3): anything the
+  router does not recognise goes to Gemini's free tier (primary) or
+  Groq's free plan (fallback), which plans using only the registered
+  tools. Every planned step is validated against the tool registry
+  before execution; invalid or unsupported plans are refused honestly
+  and execute nothing. Only the command text and tool schemas are sent
+  to the provider - never file contents or personal data. With no API
+  key configured, VYRON runs on built-in commands and says so.
 - Safe application launcher: only allowlisted application IDs
   (Calculator, Notepad) can be opened, through a fixed Windows adapter.
   User text never supplies a raw path or shell command.
@@ -34,14 +42,12 @@ Implemented and tested:
   Execution Monitor showing plan steps, the active tool, verification
   results, and Stop/Abort controls. The UI renders from the core event
   stream and never blocks on tool execution. UI design is intentionally
-  minimal for Alpha 0.2 (calm dark slate, one accent colour, all styling
+  minimal for now (calm dark slate, one accent colour, all styling
   in `vyron/app/theme.py` tokens) and will be refined later on the real
   running app; core correctness comes first.
 
 Not implemented yet (planned, in order):
 
-- Alpha 0.3: free-tier LLM planning (Gemini free tier primary, Groq free
-  tier fallback) behind the provider-agnostic planner interface.
 - Alpha 0.4: multi-step workflows and file/clipboard/window tools behind
   permission tiers.
 - Alpha 0.5: push-to-talk voice (Groq Whisper speech-to-text, Piper local
@@ -81,6 +87,30 @@ If PowerShell blocks venv activation, run once:
 `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`, or call the venv
 Python directly: `.venv\Scripts\python.exe -m vyron.main`.
 
+## Alpha 0.3: enable the brain (free API key)
+
+VYRON works without any key for built-in commands. To enable free-form
+English/Hindi/Hinglish requests, add a free Gemini API key:
+
+1. Open [Google AI Studio](https://aistudio.google.com/apikey), sign in
+   with your Google account, and create an API key. It is free and
+   needs no credit card.
+2. In the project folder, copy `.env.example` to a new file named
+   `.env` (in PowerShell: `Copy-Item .env.example .env`).
+3. Open `.env` in VS Code and replace `your-gemini-api-key-here` with
+   your key, then save. The `.env` file is gitignored - never commit
+   it and never share your key in chat or anywhere else.
+4. Restart VYRON (Fn+F5) and type `status`: it should report
+   "Brain: Gemini (gemini-3.5-flash-lite)".
+5. Try a free-form request: `bhai calculator khol de aur status bhi
+   bata`, or `mujhe kuch likhna hai`.
+
+Optional fallback: create a free Groq key at
+[GroqCloud](https://console.groq.com/keys) and set `GROQ_API_KEY` in
+the same `.env` file. If Gemini's free quota is exhausted, VYRON
+automatically tries Groq. Model IDs and provider order can be changed
+in `.env` (see `.env.example`); defaults are free-tier models.
+
 ## Try it
 
 Type any of these into the command box:
@@ -89,6 +119,7 @@ Type any of these into the command box:
 - `status`
 - `open calculator`
 - `notepad kholo`
+- With the brain enabled: `bhai calculator khol de aur status bhi bata`
 
 Watch the Execution Monitor: it shows the plan, the active step, and the
 verification result. Stop interrupts the current cancellable step; Abort
@@ -100,7 +131,8 @@ cancels all remaining steps. Closing the monitor never stops a task.
 vyron/
   main.py            Entry point: build core, build UI, wire together
   app/               PySide6 UI (dashboard, floating widget, orb, monitor)
-  core/              Framework-agnostic brain (no Qt imports)
+  core/              Framework-agnostic core (no Qt imports)
+  brain/             Free-first LLM planner (Gemini/Groq adapters)
   tools/             Allowlisted tools and the tool registry
   voice/             Voice interfaces (implementations in Alpha 0.5/0.6)
   storage/           SQLite history and preferences
@@ -125,8 +157,9 @@ Qt, so it is fully testable without a GUI.
   require strong confirmation.
 - Verification before claims: a tool returning without an error is not
   automatically "done". Unchecked results are reported as not verified.
-- Secrets come from environment variables only (see `.env.example` for
-  later phases). Never commit real keys.
+- Secrets come from environment variables or the local, gitignored
+  `.env` file only (see `.env.example`). Keys are never logged, stored
+  in the database, shown in the UI, or committed.
 
 ## Development
 

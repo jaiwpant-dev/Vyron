@@ -170,6 +170,8 @@ class TaskRunner:
                 return
 
         summaries = [s.output_summary for s in task.plan_steps if s.output_summary]
+        if planned.reply:
+            summaries.insert(0, planned.reply)
         task.result_summary = " ".join(summaries) or "Done."
         task.verification_result = self._overall_verification(task)
         task.transition(TaskStatus.COMPLETED)

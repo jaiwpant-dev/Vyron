@@ -1,8 +1,9 @@
 """Planning: turn a request into a validated plan, or refuse honestly.
 
-Alpha 0.2 ships the deterministic planner only. Alpha 0.3 adds a
-free-tier LLM planner adapter behind this same interface; its output will
-go through the identical registry validation and permission gate.
+The deterministic planner handles known commands locally. The Alpha 0.3
+brain planner (vyron.brain) wraps it and adds free-tier LLM planning for
+free-form requests behind this same interface; LLM output goes through
+the identical registry validation and permission gate.
 """
 
 from __future__ import annotations
@@ -21,6 +22,8 @@ class Plan:
     intent: str
     language: str
     steps: list[PlanStep] = field(default_factory=list)
+    # Optional short reply from the planner, shown before step results.
+    reply: str = ""
 
 
 @dataclass
