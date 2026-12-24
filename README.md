@@ -9,15 +9,20 @@ The core loop is: **understand → plan → permission check → execute →
 verify → report**. VYRON is an agent that does work, not a chatbot that
 only describes work.
 
-## Current status: Alpha 0.10.2 (hero dashboard and voice readiness)
+## Current status: Alpha 0.11.0 (local wake word, anti-stuck voice)
 
-Alpha 0.10.2 replaces the single-column dashboard with a hero-orb
-layout: a large glowing orb with live state, an unmissable Speak
-button, and a plain voice-readiness line under it that says up front
-whether voice is ready or exactly what to fix (missing Groq key,
-missing microphone support, or no microphone). Suggestion chips run
-common commands in one click. It adds no new commands and keeps the
-Alpha 0.10.1 hardening: A full
+Alpha 0.11.0 adds hands-free voice: turn on the **Wake word**
+toggle and say **"hey VYRON"** — detection runs entirely on the
+laptop (sherpa-onnx keyword spotting), VYRON answers "Yes?", records
+your command, and stops by itself when you finish speaking. It also
+fixes the reported stuck behaviour: recording ends on silence,
+transcription has a hard watchdog that returns VYRON to Ready with
+an honest message, and spoken replies are capped at two short
+sentences. Brief greetings ("hey vyron", "kaise ho", "thank you")
+now get a short spoken reply. Wake listening is **off by default**;
+standby audio never leaves the machine (see Privacy and safety).
+It keeps the Alpha 0.10.2 hero-orb dashboard and the Alpha 0.10.1
+hardening: a full
 regression pass and crash-proofing audit verified that failures
 degrade honestly instead of crashing: a corrupt or unwritable task
 history database no longer stops startup, unexpected brain-provider
@@ -80,15 +85,23 @@ Implemented and tested:
   exact message and page shown, sent exactly once only after
   Confirm; Cancel leaves the draft unsent). Typing a draft without
   sending is also available. Password fields are always refused.
-- **Push-to-talk voice (Alpha 0.8):** press the **Speak (F9)**
-  button, say the command, and press again to stop. Recording
-  auto-stops after 30 seconds. Speech is transcribed by Groq Whisper
-  (`whisper-large-v3`, free plan, the same `GROQ_API_KEY` as the Groq
-  brain) with automatic English/Hindi/Hinglish detection, shown in
-  the command box, and submitted through exactly the same engine path
-  as typed text. A short reply summary is spoken with the built-in
-  Windows voices (fully offline); **Voice replies: On/Off** mutes
-  speech and **Stop speaking** interrupts it.
+- **Wake word and voice (Alpha 0.8, wake word 0.11):** press
+  **Speak (F9)** and say the command, or turn on **Wake word** and
+  say **"hey VYRON"** followed by the command. Recording stops by
+  itself when you finish speaking (silence detection), with a
+  no-speech timeout and a 30-second hard cap, so VYRON never waits
+  forever. Wake detection is local sherpa-onnx keyword spotting
+  (off by default, visible "Waiting for wake word" indicator, model
+  downloads once at about 17 MB on first enable). Only the command
+  recording is transcribed by Groq Whisper (`whisper-large-v3`, free
+  plan, the same `GROQ_API_KEY` as the Groq brain) with automatic
+  English/Hindi/Hinglish detection, then submitted through exactly
+  the same engine path as typed text. A transcription watchdog
+  returns VYRON to Ready if the network hangs. Replies are spoken
+  as at most two short sentences with the built-in Windows voices
+  (fully offline); **Voice replies: On/Off** mutes speech and
+  **Stop speaking** interrupts it. Greetings such as `kaise ho` get
+  a brief spoken reply.
 - **Response panel and Execution Monitor (Alpha 0.4):** the latest
   reply in plain language ("Done — checked", "Done — could not
   confirm", "Failed", "Stopped", "Aborted"), live plan steps with
@@ -102,7 +115,7 @@ Implemented and tested:
 
 Not implemented yet (planned):
 
-- The local "VYRON!" wake word and authorised-speaker checks, and
+- Authorised-speaker checks (only your voice wakes VYRON) and
   Piper local voices for better Hindi pronunciation.
 - File/clipboard/window tools behind permission tiers.
 - V1.0: packaging and full acceptance testing on Windows.
@@ -135,7 +148,7 @@ VYRON for the same list in the app.
 | Send a message (confirmation required) | `message bhejo hello bhai`, `bhej do hello`, `send message hello` — open the chat and click into the empty message box in VYRON's browser first; VYRON types the draft, shows the exact message and page, and sends only after you press Confirm. Cancel leaves the draft unsent. |
 | Create a GitHub repository (confirmation required) | `github par my-project naam ki private repository banao`, `create a public repo named my-project` — the form is filled and submitted only after you press Confirm |
 | System information | `time kya hai`, `battery kitni hai`, `system info` — time/date, battery, OS, CPU, RAM, and disk summary |
-| Voice | Press **Speak (F9)**, say the command, press **Stop listening** (or F9 again). **Voice replies: On/Off** mutes spoken replies; **Stop speaking** interrupts speech. Voice needs a Groq key (see Brain setup). |
+| Voice | Press **Speak (F9)** and say the command (it stops by itself), or turn on **Wake word** and say `hey VYRON` then the command. Try `kaise ho` for a spoken reply. **Voice replies: On/Off** mutes speech; **Stop speaking** interrupts it. Voice needs a Groq key (see Brain setup). |
 
 With the brain configured, free-form and multi-step requests also
 work, for example `bhai calculator khol de aur status bhi bata`,
@@ -164,14 +177,16 @@ Install into the project virtual environment exactly as shown:
 installing into a different Python leaves voice and browser support
 missing inside VYRON even though the install "succeeded". Then start
 VYRON with **Fn+F5** (the **Run VYRON** launch configuration). The
-window title shows the version, for example `VYRON 0.10.2-alpha`.
+window title shows the version, for example `VYRON 0.11.0-alpha`.
 Under the Speak button, the voice line should read "Voice ready";
 if it does not, it names the exact fix. The install step is needed
 once whenever
 `requirements.txt` changes; it installs PySide6 (UI), Playwright
 (browser control — it drives your installed Chrome/Edge, so there is
-no `playwright install` browser download), and sounddevice
-(push-to-talk microphone; its Windows wheel bundles PortAudio).
+no `playwright install` browser download), sounddevice (microphone;
+its Windows wheel bundles PortAudio), and sherpa-onnx (local
+wake-word detection; the model itself downloads once, about 17 MB,
+the first time you turn the wake word on).
 
 ### First-time setup
 
@@ -265,11 +280,16 @@ lowercase names, `GOOGLE_API_KEY` alias, a bare pasted key, even a
   refuses password fields. If a site in the controlled browser asks
   for a login, you log in yourself once in the visible window; the
   browser profile remembers it.
-- **Push-to-talk only:** the microphone opens solely while you
-  record a command (30-second auto-stop). There is no standby
-  listening and no wake word yet. Audio is held in memory, sent to
-  Groq only for transcription, and discarded immediately; nothing is
-  written to disk. Spoken replies use offline Windows voices.
+- **Wake word is local and off by default:** standby listening
+  starts only when you turn the **Wake word** toggle on, and the UI
+  shows a visible "Waiting for wake word" indicator while it is on.
+  Standby audio is processed on this laptop by the local keyword
+  spotter and discarded chunk by chunk — it is never recorded,
+  written to disk, or sent anywhere. Only the command you say after
+  "hey VYRON" (or a push-to-talk recording) is held in memory, sent
+  to Groq for transcription, and discarded immediately. Turning the
+  toggle off closes the microphone. Spoken replies use offline
+  Windows voices.
 - **Redaction:** typed draft text, message text, and page text are
   shown only in the Response/confirmation panels. They are never
   written to events, the activity log, or SQLite history — including
@@ -310,24 +330,32 @@ lowercase names, `GOOGLE_API_KEY` alias, a bare pasted key, even a
   reporting, and spoken replies use Windows facilities. The core,
   router, brain, and tests run anywhere, but the full product
   targets Windows 10/11.
-- **No wake word or speaker authentication yet:** voice is
-  push-to-talk only (Speak button / F9). The local "VYRON!" wake
-  word and authorised-speaker checks are planned, not implemented.
+- **Wake-word accuracy is best-effort:** "VYRON" is an invented
+  word, so the local spotter also listens for close pronunciations
+  ("hey viran", "hey viron", "hey byron"). It can occasionally miss
+  you or wake on similar-sounding speech; a false wake only opens a
+  short recording that times out on silence and runs nothing.
+  Speak clearly at a normal distance, and use Speak (F9) whenever
+  the wake word does not respond. There is no speaker
+  authentication yet: anyone nearby can say the wake word, and
+  consequential actions still need your Confirm click.
 - **Free-tier quotas:** Gemini/Groq free plans have rate limits.
   When a quota is exhausted VYRON says so and built-in commands keep
   working offline.
 - **Allowlist scope:** unlisted apps (for example Spotify), arbitrary
-  URLs, file operations, deleting, payments, settings changes, and
-  general chat/questions are not available in this version and are
-  declined honestly.
+  URLs, file operations, deleting, payments, and settings changes
+  are not available in this version and are declined honestly.
+  Chat is limited to brief greetings and small talk (`kaise ho`,
+  `thank you`); open-ended conversation is not faked.
 
-## Alpha 0.10.2 exit test
+## Alpha 0.11.0 exit test
 
 One-time after updating: `git pull`, then
 `.venv\Scripts\python.exe -m pip install -r requirements.txt`,
 then start VYRON with Fn+F5. The window title shows
-`VYRON 0.10.2-alpha` and the line under the Speak button reads
-"Voice ready".
+`VYRON 0.11.0-alpha` and the line under the Speak button reads
+"Voice ready". The wake word starts **off** ("Wake word: Off",
+microphone closed).
 
 1. Type `help`: the full command list appears in the Response panel.
 2. Type `status`: version, tools, and the brain line appear.
@@ -341,14 +369,24 @@ then start VYRON with Fn+F5. The window title shows
    browser, type `message bhejo hello bhai`: press **Cancel** and
    confirm nothing was sent; ask again and press **Confirm** to send
    exactly once. (Use your own number or a test contact.)
-7. Press **Speak (F9)**, say `calculator kholo`, press **Stop
-   listening**: the transcript runs like a typed command and a short
-   summary is spoken. Toggle **Voice replies: Off** and confirm
-   silence; toggle back on.
-8. Click **Floating assistant**: the compact window appears and
+7. Press **Speak (F9)** and say `calculator kholo`, then pause:
+   recording stops by itself, the transcript runs like a typed
+   command, and a short summary (at most two sentences) is spoken.
+   Toggle **Voice replies: Off** and confirm silence; toggle back
+   on.
+8. Click **Wake word: Off** to turn it on. The first time, the
+   local model downloads (about 17 MB, one time only); then the orb
+   shows **Waiting for wake word** and the line under the toggle
+   says it is listening on this device only. Say **"hey VYRON"**:
+   VYRON answers "Yes?" and listens. Say `kaise ho` for a short
+   spoken reply, then "hey VYRON" again and `battery kitni hai`.
+   Say "hey VYRON" and nothing else: after a few seconds VYRON
+   returns to waiting by itself. Click **Wake word: On** to turn
+   it off and confirm the microphone-closed line returns.
+9. Click **Floating assistant**: the compact window appears and
    hides again. Collapse and expand the Execution Monitor and the
    Activity log; nothing stops or crashes.
-9. Optional degradation checks: rename `.env` temporarily, restart,
+10. Optional degradation checks: rename `.env` temporarily, restart,
    and press **Speak** — VYRON explains that voice needs a Groq key
    and typed commands still work. Restore `.env` afterwards.
 
@@ -362,7 +400,7 @@ vyron/
   core/              Framework-agnostic core (no Qt imports)
   brain/             Free-first LLM planner (Gemini/Groq adapters)
   tools/             Allowlisted tools and the tool registry
-  voice/             Push-to-talk recording, Groq Whisper STT, Windows TTS
+  voice/             Recording, local wake word, Groq Whisper STT, Windows TTS
   storage/           SQLite history and preferences
   config/            Typed settings, .env loading, secret handling
 tests/

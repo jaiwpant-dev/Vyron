@@ -33,6 +33,12 @@ class Settings:
     stt_model: str = "whisper-large-v3"
     tts_enabled: bool = True
     voice_max_seconds: float = 30.0
+    # Local wake word (Alpha 0.11): off by default for privacy; the
+    # user turns it on in the UI, or deliberately sets
+    # VYRON_WAKE_WORD=1 to start listening on launch.
+    wake_word_enabled: bool = False
+    # Silence after speech that ends a voice command by itself.
+    voice_silence_seconds: float = 1.4
 
     def __post_init__(self) -> None:
         if self.data_dir is None:
@@ -64,6 +70,14 @@ class Settings:
             voice_max = defaults.voice_max_seconds
         if not math.isfinite(voice_max):
             voice_max = defaults.voice_max_seconds
+        try:
+            silence = float(
+                os.environ.get("VYRON_VOICE_SILENCE_SECONDS", "")
+            )
+        except ValueError:
+            silence = defaults.voice_silence_seconds
+        if not math.isfinite(silence):
+            silence = defaults.voice_silence_seconds
         return cls(
             data_dir=Path(data_dir) if data_dir else default_data_dir(),
             history_enabled=os.environ.get("VYRON_HISTORY", "1") != "0",
@@ -78,4 +92,6 @@ class Settings:
             or defaults.stt_model,
             tts_enabled=os.environ.get("VYRON_TTS", "1") != "0",
             voice_max_seconds=min(60.0, max(5.0, voice_max)),
+            wake_word_enabled=os.environ.get("VYRON_WAKE_WORD", "0") == "1",
+            voice_silence_seconds=min(5.0, max(0.5, silence)),
         )

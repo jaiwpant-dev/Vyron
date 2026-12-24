@@ -24,6 +24,10 @@ def _new_id() -> str:
 
 class SessionState(str, Enum):
     STANDBY = "standby"
+    # Local wake word on: microphone open on-device only, waiting
+    # to hear "hey VYRON" (Alpha 0.11). Distinct from STANDBY so the
+    # listening indicator can never be confused with mic-closed.
+    WAITING_FOR_WAKE_WORD = "waiting for wake word"
     LISTENING = "listening"
     THINKING = "thinking"
     EXECUTING = "executing"
@@ -131,6 +135,9 @@ STEP_TRANSITIONS: Mapping[StepStatus, frozenset[StepStatus]] = {
 }
 
 SESSION_TRANSITIONS: Mapping[SessionState, frozenset[SessionState]] = {
+    SessionState.WAITING_FOR_WAKE_WORD: frozenset(
+        {SessionState.LISTENING, SessionState.STANDBY}
+    ),
     SessionState.STANDBY: frozenset(
         {SessionState.LISTENING, SessionState.THINKING, SessionState.STOPPED}
     ),

@@ -21,7 +21,12 @@ from vyron.app.theme import THEME
 from vyron.core.models import SessionState
 
 _OUTCOME_TEXT = {"done": "DONE", "error": "ERROR", "stopped": "STOPPED"}
-_ACTIVE = (SessionState.LISTENING, SessionState.THINKING, SessionState.EXECUTING)
+_ACTIVE = (
+    SessionState.WAITING_FOR_WAKE_WORD,
+    SessionState.LISTENING,
+    SessionState.THINKING,
+    SessionState.EXECUTING,
+)
 
 
 class OrbWidget(QWidget):

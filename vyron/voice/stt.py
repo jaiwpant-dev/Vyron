@@ -1,4 +1,4 @@
-"""Speech-to-text via Groq Whisper (Alpha 0.8, push-to-talk only).
+"""Speech-to-text via Groq Whisper (Alpha 0.8; wake word 0.11).
 
 The recording (WAV bytes, held in memory) is uploaded as a multipart
 form to Groq's OpenAI-compatible transcription endpoint using only
@@ -11,8 +11,10 @@ No ``language`` field is sent, so Whisper auto-detects English,
 Hindi, and Hinglish (Roman-script Hindi). A short prompt biases
 transcription towards command-style Hinglish spelling.
 
-Privacy: audio is sent to Groq only when the user presses the
-microphone button. There is no standby listening. The API key comes
+Privacy: audio is sent to Groq only for a command the user chose to
+record - push-to-talk, or after the local wake word was heard.
+Standby wake-word audio is processed on-device and never sent. The
+API key comes
 from the existing config/.env loader and is used solely in the auth
 header; it never appears in errors or logs.
 """
@@ -31,7 +33,8 @@ DEFAULT_STT_MODEL = "whisper-large-v3"
 _TRANSCRIPTION_PROMPT = (
     "VYRON desktop commands in English, Hindi, or Hinglish "
     "(Roman Hindi), for example: calculator kholo, chrome kholo, "
-    "downloads kholo, battery kitni hai, status batao."
+    "downloads kholo, battery kitni hai, status batao, "
+    "hey vyron, kaise ho."
 )
 
 
@@ -94,7 +97,7 @@ class GroqWhisperSTT:
         self,
         api_key: Optional[str],
         model: str = DEFAULT_STT_MODEL,
-        timeout_seconds: float = 30.0,
+        timeout_seconds: float = 20.0,
         transport: Optional[Transport] = None,
     ) -> None:
         self._api_key = api_key

@@ -12,9 +12,11 @@ input and read by a fixed script. User or model text never appears
 in the command line or the script, so quotes, ``$()``, backticks, or
 semicolons in a reply cannot execute anything.
 
-Only a short summary is spoken (see :func:`spoken_summary`): the
-headline, plus the reply body when it is short. Long help/status
-text stays on screen. Speech failure is silent-by-design at this
+Only a short summary is spoken (see :func:`spoken_summary`): at
+most two short sentences. Long help/status/list text is never read
+aloud; it stays on screen. Speech also has a hard time cap, so a
+stuck synthesiser process is terminated instead of talking (or
+hanging) forever. Speech failure is silent-by-design at this
 layer (``speak`` returns False); the reply is always visible in the
 Response panel, so nothing is lost.
 """
@@ -24,6 +26,7 @@ from __future__ import annotations
 import re
 import subprocess
 import sys
+import threading
 from typing import Callable, Optional, Protocol
 
 # Fixed script: reads the text to speak from stdin. The text itself
@@ -37,8 +40,13 @@ _POWERSHELL_SCRIPT = (
     "}"
 )
 
-_MAX_SPOKEN_CHARS = 220
-_SHORT_BODY_CHARS = 160
+# Hard caps (Alpha 0.11): a spoken reply is at most two sentences
+# and about ten seconds of speech. Earlier summaries could run to
+# four lines, which felt like VYRON was stuck talking.
+_MAX_SPOKEN_CHARS = 150
+_SHORT_BODY_CHARS = 110
+_MAX_SPEECH_SECONDS = 25.0
+_SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 
 
 def build_speech_command(powershell: str = "powershell.exe") -> list[str]:
@@ -52,28 +60,35 @@ def build_speech_command(powershell: str = "powershell.exe") -> list[str]:
     ]
 
 
-def spoken_summary(headline: str, body: str = "") -> str:
-    """Short text worth speaking for a finished task.
+def _first_sentences(text: str, limit: int) -> str:
+    parts = [part.strip() for part in _SENTENCE_END.split(text) if part.strip()]
+    return " ".join(parts[:limit])
 
-    The headline always; the body only when it is a short single
-    paragraph (for example "Started Calculator." or a refusal
-    reason). Long help/status dumps become "Details are on screen."
+
+def spoken_summary(headline: str, body: str = "") -> str:
+    """Short text worth speaking for a finished task (max 2 sentences).
+
+    The headline always; then the first sentence of the body when it
+    is short. Long or multi-paragraph help/status/list text becomes
+    "Details are on screen." and is never read aloud.
     """
-    headline = " ".join((headline or "").split()).strip()
+    headline = _first_sentences(" ".join((headline or "").split()).strip(), 1)
     body = (body or "").strip()
     if not body:
-        return headline
-    single_line = " ".join(body.split())
-    if len(single_line) <= _SHORT_BODY_CHARS and "\n" not in body:
-        if single_line.lower().startswith(headline.lower().rstrip(".")):
-            text = single_line
-        elif headline:
-            separator = " " if headline.endswith((".", "!", "?")) else ". "
-            text = f"{headline}{separator}{single_line}"
-        else:
-            text = single_line
+        text = headline
     else:
-        text = f"{headline}. Details are on screen." if headline else ""
+        single_line = " ".join(body.split())
+        first = _first_sentences(single_line, 1)
+        if len(single_line) <= _SHORT_BODY_CHARS and "\n" not in body:
+            if first.lower().startswith(headline.lower().rstrip(".")):
+                text = first
+            elif headline:
+                separator = " " if headline.endswith((".", "!", "?")) else ". "
+                text = f"{headline}{separator}{first}"
+            else:
+                text = first
+        else:
+            text = f"{headline}. Details are on screen." if headline else ""
     if len(text) > _MAX_SPOKEN_CHARS:
         cut = text[:_MAX_SPOKEN_CHARS]
         boundary = max(cut.rfind(". "), cut.rfind("! "), cut.rfind("? "))
@@ -99,11 +114,16 @@ class WindowsSpeechTTS:
         popen_factory: Callable = subprocess.Popen,
         platform: str = sys.platform,
         powershell: str = "powershell.exe",
+        max_seconds: float = _MAX_SPEECH_SECONDS,
+        timer_factory: Callable = threading.Timer,
     ) -> None:
         self._popen = popen_factory
         self._platform = platform
         self._powershell = powershell
+        self._max_seconds = max(1.0, float(max_seconds))
+        self._timer_factory = timer_factory
         self._process: Optional[subprocess.Popen] = None
+        self._kill_timer = None
 
     @property
     def available(self) -> bool:
@@ -114,7 +134,9 @@ class WindowsSpeechTTS:
         return self._process is not None and self._process.poll() is None
 
     def speak(self, text: str) -> bool:
-        text = " ".join((text or "").split()).strip()
+        # Hard length cap at this layer too: no caller can make
+        # VYRON read a long document aloud.
+        text = " ".join((text or "").split()).strip()[:_MAX_SPOKEN_CHARS]
         if not text or not self.available:
             return False
         self.stop()  # A new reply replaces any speech in progress.
@@ -142,9 +164,24 @@ class WindowsSpeechTTS:
         except (OSError, ValueError):
             self.stop()
             return False
+        # Watchdog: terminate a synthesiser that runs too long, so
+        # speech can never appear stuck.
+        try:
+            timer = self._timer_factory(self._max_seconds, self.stop)
+            timer.daemon = True
+            self._kill_timer = timer
+            timer.start()
+        except Exception:
+            self._kill_timer = None
         return True
 
     def stop(self) -> None:
+        timer, self._kill_timer = self._kill_timer, None
+        if timer is not None:
+            try:
+                timer.cancel()
+            except Exception:
+                pass
         process, self._process = self._process, None
         if process is not None and process.poll() is None:
             try:

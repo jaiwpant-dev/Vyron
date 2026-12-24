@@ -42,6 +42,7 @@ class Theme:
     orb_colours: dict[SessionState, str] = field(
         default_factory=lambda: {
             SessionState.STANDBY: "#57b3a6",
+            SessionState.WAITING_FOR_WAKE_WORD: "#2dd4bf",
             SessionState.LISTENING: "#2dd4bf",
             SessionState.THINKING: "#5eead4",
             SessionState.EXECUTING: "#2dd4bf",
@@ -283,6 +284,13 @@ class Theme:
         }}
         #micButton:hover {{ border-color: #5eead4; background: #12836f; }}
         #micButton[listening="true"] {{
+            background: {self.accent_soft}; color: {self.accent};
+            border: 2px solid {self.accent};
+        }}
+        #wakeButton {{
+            border-radius: 20px; padding: 8px 16px; font-weight: bold;
+        }}
+        #wakeButton[listening="true"] {{
             background: {self.accent_soft}; color: {self.accent};
             border: 2px solid {self.accent};
         }}

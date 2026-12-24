@@ -8,7 +8,13 @@ from typing import Any, Callable, Mapping, Optional
 
 from vyron.core.cancellation import CancellationToken
 from vyron.core.confirmation import ConfirmationBroker
-from vyron.core.models import RiskTier, ToolResult, ToolSpec, VerificationStatus
+from vyron.core.models import (
+    ArgumentSpec,
+    RiskTier,
+    ToolResult,
+    ToolSpec,
+    VerificationStatus,
+)
 from vyron.tools.app_launcher import (
     AppLauncherAdapter,
     FolderOpenerAdapter,
@@ -62,11 +68,14 @@ HELP_TEXT = (
     "and report system information ('time "
     "kya hai', 'battery kitni hai', 'system info'). Natural phrasing "
     "works too, for example 'vyron, calculator open karo bhai'. "
-    "Voice: press the Speak button (or F9), say the command, and "
-    "press it again to stop; I transcribe it with Groq Whisper "
-    "(needs a Groq API key) and run it like a typed command, then "
-    "speak a short reply. Use the voice toggle to mute spoken "
-    "replies. The microphone is only on while you record."
+    "Voice: press the Speak button (or F9) and say the command - "
+    "it stops by itself when you finish - or turn on the wake "
+    "word and say 'hey VYRON' followed by your command. I "
+    "transcribe commands with Groq Whisper (needs a Groq API key), "
+    "run them like typed commands, and speak a short reply. Wake-"
+    "word listening runs on this device only and is off until you "
+    "turn it on; standby audio never leaves the laptop. Use the "
+    "voice toggle to mute spoken replies."
 )
 
 HELP_TEXT_WITH_BRAIN = HELP_TEXT + (
@@ -94,6 +103,23 @@ def help_spec() -> ToolSpec:
         cancellable=True,
         timeout_seconds=5.0,
         idempotent=True,
+    )
+
+
+def chat_reply_spec() -> ToolSpec:
+    return ToolSpec(
+        name="chat_reply",
+        description="Reply briefly to a greeting or small talk.",
+        risk_tier=RiskTier.READ_ONLY,
+        cancellable=True,
+        timeout_seconds=5.0,
+        idempotent=True,
+        input_schema={
+            "text": ArgumentSpec(
+                type=str, non_empty=True, max_length=200,
+                description="Fixed short reply from the router.",
+            )
+        },
     )
 
 
@@ -149,6 +175,16 @@ def build_default_registry(
         return result
 
     registry.register(status_spec(), _status_tool)
+
+    def _chat_reply_tool(arguments, token):
+        # The reply text is fixed by the deterministic router; the
+        # length cap keeps this from becoming a general speak tool.
+        text = str(arguments.get("text", ""))[:200].strip()
+        result = ToolResult.ok(text or "Yes, I am here.")
+        result.verification = VerificationStatus.VERIFIED
+        return result
+
+    registry.register(chat_reply_spec(), _chat_reply_tool)
     open_app = OpenAppTool(app_adapter)
     registry.register(open_app.spec, open_app)
     open_folder = OpenFolderTool(folder_adapter)

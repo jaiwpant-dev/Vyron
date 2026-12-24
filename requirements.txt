@@ -5,3 +5,7 @@ playwright>=1.49,<2
 # Push-to-talk microphone recording (Alpha 0.8). The Windows wheel
 # bundles PortAudio; raw mode is used, so no NumPy is needed.
 sounddevice>=0.4.7,<0.6
+# Local wake-word detection (Alpha 0.11): sherpa-onnx keyword
+# spotting runs fully on-device; the ~17 MB model downloads once
+# on first enable. Standby audio never leaves the laptop.
+sherpa-onnx>=1.10,<3

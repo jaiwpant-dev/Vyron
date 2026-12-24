@@ -1,7 +1,9 @@
-"""Voice layer (Alpha 0.8): push-to-talk recording, Groq Whisper
-speech-to-text, and offline Windows text-to-speech.
+"""Voice layer: push-to-talk and local wake word (Alpha 0.11).
 
-Push-to-talk only: the microphone opens solely while the user is
-recording a command. The local "VYRON!" wake word and
-authorised-speaker checks arrive in a later phase.
+Recording (sounddevice), Groq Whisper speech-to-text for commands
+only, offline Windows text-to-speech for short replies, and local
+sherpa-onnx keyword spotting for "hey VYRON". Wake listening is off
+by default; standby audio is processed on-device and discarded,
+never recorded or sent anywhere. Authorised-speaker checks arrive
+in a later phase.
 """

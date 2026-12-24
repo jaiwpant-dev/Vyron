@@ -281,8 +281,12 @@ class ControllerTests(unittest.TestCase):
     def test_manual_stop_cancels_timer(self):
         controller = self.make()
         controller.start_recording()
+        recording_timer = FakeTimer.instances[-1]
         controller.stop_recording()
-        self.assertTrue(FakeTimer.instances[-1].cancelled)
+        # Recording cap cancelled; a transcription watchdog (the
+        # anti-stuck timer) replaces it.
+        self.assertTrue(recording_timer.cancelled)
+        self.assertEqual(FakeTimer.instances[-1].interval, 22.0)
         controller.wait_idle(5)
 
     def test_no_groq_key_never_opens_microphone(self):
@@ -330,6 +334,7 @@ class ControllerTests(unittest.TestCase):
         tts = FakeTTS()
         controller = self.make(tts=tts)
         self.assertTrue(controller.announce("Done."))
+        self.assertTrue(controller.wait_announce(5))
         controller.set_muted(True)
         self.assertGreaterEqual(tts.stops, 1)  # muting stops speech
         self.assertFalse(controller.announce("Done again."))
@@ -373,7 +378,9 @@ class SpokenSummaryTests(unittest.TestCase):
 
     def test_summary_is_length_capped(self):
         text = spoken_summary("Done", "word " * 100)
-        self.assertLessEqual(len(text), 221)
+        # Alpha 0.11: at most two short sentences (~150 chars).
+        self.assertLessEqual(len(text), 151)
+        self.assertEqual(text, "Done. Details are on screen.")
 
 
 class _CaptureStdin:

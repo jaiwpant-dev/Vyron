@@ -79,6 +79,7 @@ class FloatingWidget(QWidget):
             SessionState.THINKING,
             SessionState.EXECUTING,
             SessionState.LISTENING,
+            SessionState.WAITING_FOR_WAKE_WORD,
         ) or self.orb.outcome is None:
             self._state_label.setText(session_state_label(state))
 

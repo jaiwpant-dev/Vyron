@@ -13,6 +13,11 @@ is spoken with the built-in Windows voices unless muted. Everything
 renders from the core event stream; the UI never blocks on tool
 execution or voice work.
 
+Alpha 0.11 adds the local wake word: a Wake word On/Off toggle
+(off by default) with a visible listening indicator and a
+"Waiting for wake word" orb state, silence auto-stop, and
+watchdog recovery so voice can never appear stuck.
+
 Alpha 0.10 is a layout-only polish: one calm column (header with orb,
 title, state pill and version; command row; tidy voice-controls row;
 primary Response panel; prominent confirmation panel when visible;
@@ -23,7 +28,7 @@ behaviour changes.
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QFrame,
@@ -78,6 +83,8 @@ class MainWindow(QMainWindow):
     _voice_state_changed = Signal(str)
     _voice_transcript = Signal(str)
     _voice_error = Signal(str)
+    _voice_notice = Signal(str)
+    _wake_changed = Signal(bool, str)
 
     def __init__(
         self,
@@ -106,8 +113,8 @@ class MainWindow(QMainWindow):
         self._hero_state.setObjectName("heroState")
         self._hero_state.setAlignment(Qt.AlignmentFlag.AlignCenter)
         hero_hint = QLabel(
-            "Press Speak and say a command in English, Hindi, or "
-            "Hinglish - or type it on the right."
+            "Press Speak and say a command, turn on the wake word "
+            "and say 'hey VYRON', or type on the right."
         )
         hero_hint.setObjectName("heroHint")
         hero_hint.setWordWrap(True)
@@ -135,15 +142,30 @@ class MainWindow(QMainWindow):
         self.mic_button.setObjectName("micButton")
         self.mic_button.setToolTip(
             "Push-to-talk: click (or press F9; on some laptops "
-            "Fn+F9), speak your command, "
-            "then click again to stop. Recording stops automatically "
-            f"after {int(self._voice.max_seconds)} seconds. Audio is "
-            "sent to Groq Whisper for transcription only while you "
-            "record; there is no standby listening."
+            "Fn+F9) and speak your command. Recording stops by "
+            "itself when you finish speaking, or click again to "
+            "stop now. Only the command recording is sent to Groq "
+            "Whisper for transcription."
         )
         self.mic_button.clicked.connect(self._toggle_voice)
         self._mic_shortcut = QShortcut(QKeySequence(MIC_SHORTCUT), self)
         self._mic_shortcut.activated.connect(self._toggle_voice)
+
+        self.wake_button = QPushButton("Wake word: Off")
+        self.wake_button.setObjectName("wakeButton")
+        self.wake_button.setFixedHeight(40)
+        self.wake_button.setToolTip(
+            "Hands-free listening for 'hey VYRON'. Detection runs "
+            "entirely on this laptop; standby audio never leaves "
+            "the machine and is never recorded. Only the command "
+            "you say after the wake word is sent to Groq Whisper, "
+            "exactly like push-to-talk. Off by default."
+        )
+        self.wake_button.clicked.connect(self._toggle_wake)
+        self.wake_status_label = QLabel("")
+        self.wake_status_label.setObjectName("voiceStatus")
+        self.wake_status_label.setWordWrap(True)
+        self.wake_status_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
         self.chip_buttons = []
         for chip_label, chip_command in (
@@ -224,6 +246,8 @@ class MainWindow(QMainWindow):
         hero_layout.addWidget(hero_hint)
         hero_layout.addWidget(self.mic_button)
         hero_layout.addWidget(self.voice_status_label)
+        hero_layout.addWidget(self.wake_button)
+        hero_layout.addWidget(self.wake_status_label)
         hero_layout.addStretch(1)
         hero_layout.addWidget(self.mute_button)
         hero_layout.addWidget(stop_speaking_button)
@@ -279,10 +303,21 @@ class MainWindow(QMainWindow):
         )
         self._voice.on_transcript = self._voice_transcript.emit
         self._voice.on_error = self._voice_error.emit
+        self._voice.on_notice = self._voice_notice.emit
+        self._voice.on_wake_change = (
+            lambda enabled, message: self._wake_changed.emit(
+                enabled, message
+            )
+        )
         self._voice_state_changed.connect(self._on_voice_state)
         self._voice_transcript.connect(self._on_transcript)
         self._voice_error.connect(self._on_voice_error)
+        self._voice_notice.connect(self._on_voice_notice)
+        self._wake_changed.connect(self._on_wake_changed)
         self._refresh_voice_status()
+        self._refresh_wake_ui()
+        if self._voice.state is VoiceState.WAKE_LISTENING:
+            self._on_voice_state(VoiceState.WAKE_LISTENING.value)
         self.input.setFocus()
 
     # -- actions -----------------------------------------------------------
@@ -346,6 +381,35 @@ class MainWindow(QMainWindow):
     def _toggle_voice(self) -> None:
         self._voice.toggle()
 
+    def _toggle_wake(self) -> None:
+        self._voice.set_wake_enabled(not self._voice.wake_enabled)
+        self._refresh_wake_ui()
+
+    def _refresh_wake_ui(self) -> None:
+        listening, text = self._voice.wake_status()
+        self.wake_button.setText(
+            "Wake word: On" if self._voice.wake_enabled
+            else "Wake word: Off"
+        )
+        self.wake_button.setProperty("listening", listening)
+        self.wake_button.style().unpolish(self.wake_button)
+        self.wake_button.style().polish(self.wake_button)
+        self.wake_status_label.setText(("● " if listening else "○ ") + text)
+        self.wake_status_label.setProperty("ready", listening)
+        self.wake_status_label.style().unpolish(self.wake_status_label)
+        self.wake_status_label.style().polish(self.wake_status_label)
+
+    def _on_wake_changed(self, enabled: bool, message: str) -> None:
+        self._refresh_wake_ui()
+        self._log.addItem(message)
+        self._log.scrollToBottom()
+
+    def _on_voice_notice(self, message: str) -> None:
+        self.response.show_message("Ready", message)
+        self._log.addItem(message)
+        self._log.scrollToBottom()
+        self._refresh_wake_ui()
+
     def _toggle_mute(self) -> None:
         self._voice.set_muted(not self._voice.muted)
         self._refresh_mute_button()
@@ -362,7 +426,14 @@ class MainWindow(QMainWindow):
             state = VoiceState(state_value)
         except ValueError:
             return
-        if state is VoiceState.RECORDING:
+        if state is VoiceState.WAKE_LISTENING:
+            self.orb.set_state(SessionState.WAITING_FOR_WAKE_WORD)
+            self._floating.set_state(SessionState.WAITING_FOR_WAKE_WORD)
+            self._set_state_text("Waiting for wake word")
+            self.mic_button.setText(f"●  Speak ({MIC_SHORTCUT})")
+            self.mic_button.setEnabled(True)
+            self.mic_button.setProperty("listening", False)
+        elif state is VoiceState.RECORDING:
             self.orb.set_state(SessionState.LISTENING)
             self._floating.set_state(SessionState.LISTENING)
             self._set_state_text("Listening…")
@@ -370,11 +441,11 @@ class MainWindow(QMainWindow):
             self.mic_button.setProperty("listening", True)
             self.response.show_message(
                 "Listening…",
-                "Speak your command in English, Hindi, or Hinglish, "
-                "then press Stop listening (or F9). Recording stops "
-                f"automatically after {int(self._voice.max_seconds)} "
-                "seconds. The recording is sent to Groq Whisper for "
-                "transcription and then discarded.",
+                "Speak your command in English, Hindi, or Hinglish. "
+                "Recording stops by itself when you finish speaking "
+                "(or press Stop listening / F9). The command "
+                "recording is sent to Groq Whisper for transcription "
+                "and then discarded.",
             )
         elif state is VoiceState.TRANSCRIBING:
             self._set_state_text("Transcribing…")
@@ -384,15 +455,26 @@ class MainWindow(QMainWindow):
             self.response.show_message(
                 "Transcribing…", "Turning your speech into a command."
             )
-        else:  # IDLE
+        else:  # IDLE: always clear Listening/Transcribing labels.
+            # (Earlier, an error during transcription left the label
+            # stuck on "Transcribing…" because the orb was no longer
+            # in the listening state.)
             self.mic_button.setText(f"●  Speak ({MIC_SHORTCUT})")
             self.mic_button.setEnabled(True)
             self.mic_button.setProperty("listening", False)
-            if self.orb.state is SessionState.LISTENING:
+            if self.orb.state in (
+                SessionState.LISTENING,
+                SessionState.WAITING_FOR_WAKE_WORD,
+            ):
                 self.orb.set_state(SessionState.STANDBY)
                 self._floating.set_state(SessionState.STANDBY)
-                if self.orb.outcome is None:
-                    self._set_state_text("Standby")
+            if self._state_label.text() in (
+                "Listening…",
+                "Transcribing…",
+                "Waiting for wake word",
+            ):
+                self._set_state_text("Standby")
+        self._refresh_wake_ui()
         # Re-apply the stylesheet so the [listening] property bites.
         self.mic_button.style().unpolish(self.mic_button)
         self.mic_button.style().polish(self.mic_button)
@@ -409,17 +491,29 @@ class MainWindow(QMainWindow):
         self.response.show_message("Voice input unavailable", message)
         self._log.addItem(f"Voice: {message}")
         self._log.scrollToBottom()
-        if self.orb.state is SessionState.LISTENING:
+        self.mic_button.setText(f"●  Speak ({MIC_SHORTCUT})")
+        self.mic_button.setEnabled(True)
+        if self._voice.state is VoiceState.WAKE_LISTENING:
+            self.orb.set_state(SessionState.WAITING_FOR_WAKE_WORD)
+            self._floating.set_state(SessionState.WAITING_FOR_WAKE_WORD)
+            self._set_state_text("Waiting for wake word")
+        elif self.orb.state in (
+            SessionState.LISTENING,
+            SessionState.WAITING_FOR_WAKE_WORD,
+        ):
             self.orb.set_state(SessionState.STANDBY)
             self._floating.set_state(SessionState.STANDBY)
             self._set_state_text("Standby")
+        self._refresh_wake_ui()
 
     # -- events --------------------------------------------------------------
 
     def _on_event(self, event: Event) -> None:
         if event.type is EventType.SESSION_STATE_CHANGED and event.session_state:
-            # While recording, the orb belongs to the listening state.
-            if self._voice.state is not VoiceState.RECORDING:
+            # While voice owns the orb (wake listening, recording,
+            # transcribing), engine session states must not hide
+            # the listening indicator.
+            if self._voice.state is VoiceState.IDLE:
                 self._apply_session_state(event.session_state)
             return
         if event.message:
@@ -434,11 +528,23 @@ class MainWindow(QMainWindow):
                 self.monitor.show_task(task)
                 if event.type in _TERMINAL_EVENTS:
                     self._apply_outcome(task)
-                    self._voice.announce(
-                        spoken_summary(
-                            response_headline(task), response_body(task)
+                    if task.interpreted_intent == "chat_reply":
+                        # Greetings are answered, not reported:
+                        # speak the reply itself, not "Done".
+                        self._voice.announce(
+                            spoken_summary("", response_body(task))
                         )
-                    )
+                    else:
+                        self._voice.announce(
+                            spoken_summary(
+                                response_headline(task),
+                                response_body(task),
+                            )
+                        )
+                    if self._voice.state is VoiceState.WAKE_LISTENING:
+                        # Show the outcome briefly, then return the
+                        # orb to Waiting for wake word.
+                        QTimer.singleShot(4000, self._restore_wake_orb)
 
     def _apply_session_state(self, state: SessionState) -> None:
         self.orb.set_state(state)
@@ -454,6 +560,13 @@ class MainWindow(QMainWindow):
             self._set_state_text(session_state_label(state))
         elif self.orb.outcome is None:
             self._set_state_text(session_state_label(state))
+
+    def _restore_wake_orb(self) -> None:
+        if self._voice.state is VoiceState.WAKE_LISTENING:
+            self.orb.set_state(SessionState.WAITING_FOR_WAKE_WORD)
+            self._floating.set_state(SessionState.WAITING_FOR_WAKE_WORD)
+            self._set_state_text("Waiting for wake word")
+            self._refresh_wake_ui()
 
     def _apply_outcome(self, task: Task) -> None:
         kind = outcome_kind(task)

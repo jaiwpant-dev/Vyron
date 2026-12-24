@@ -8,6 +8,10 @@ refused honestly; the brain planner handles free-form phrasing behind
 the same plan contract.
 
 Supported phrasing (after filler words are stripped):
+- Chat:   greetings and small talk ("hey vyron", "kaise ho",
+          "how are you", "thank you", "bye", "tum kaun ho") get a
+          short deterministic reply; anything deeper is refused
+          honestly rather than faked.
 - Help:   "help", "madad", "commands", "menu", "what can you do",
           "kya kar sakte ho"
 - Status: "status", "status batao", "stithi", "kya haal hai"
@@ -611,6 +615,78 @@ def _send_route(text: str, language: str) -> RouteResult | None:
     return None
 
 
+
+# Conversational replies (Alpha 0.11): a wake-word assistant must
+# answer "hey vyron" / "kaise ho" like it heard you, briefly and
+# honestly. These are fixed replies, not fake open-ended chat.
+_CHAT_PHRASES: dict[tuple[str, ...], str] = {}
+
+
+def _chat(phrases, reply):
+    for phrase in phrases:
+        _CHAT_PHRASES[tuple(phrase.split())] = reply
+
+
+_chat(
+    ["hey", "hi", "hello", "namaste", "vyron", "hey vyron",
+     "hi vyron", "hello vyron", "namaste vyron", "suno", "suno vyron",
+     "vyron suno", "yes", "haan", "han"],
+    "Yes, I am here. Tell me a command, for example "
+    "'calculator kholo' or 'status batao'.",
+)
+_chat(
+    ["kaise ho", "kaise ho vyron", "vyron kaise ho", "how are you",
+     "how are you vyron", "kaisa hai", "sab theek hai",
+     "sab thik hai", "theek ho"],
+    "I am ready and working well. Tell me a command, for example "
+    "'chrome kholo' or 'battery kitni hai'.",
+)
+_chat(
+    ["thank you", "thanks", "shukriya", "dhanyavaad", "dhanyavad",
+     "thank you vyron", "shukriya vyron", "bahut badhiya",
+     "good job", "well done"],
+    "You are welcome.",
+)
+_chat(
+    ["bye", "goodbye", "alvida", "bye vyron", "good night",
+     "goodnight"],
+    "Goodbye. I will be here when you need me.",
+)
+_chat(
+    ["good morning", "good afternoon", "good evening",
+     "good morning vyron"],
+    "Hello. I am ready - tell me a command.",
+)
+_chat(
+    ["who are you", "tum kaun ho", "aap kaun ho", "kaun ho tum",
+     "your name", "tumhara naam kya hai", "naam kya hai"],
+    "I am VYRON, your personal desktop agent. Say 'help' to hear "
+    "what I can do.",
+)
+_chat(
+    ["kuch bolo", "bolo", "baat karo", "chat karo", "talk to me"],
+    "I can chat briefly and run commands. Try 'kaise ho', or give "
+    "me a command like 'youtube kholo'.",
+)
+
+
+def _chat_route(words, language):
+    content = tuple(
+        w for w in words if w not in ("bhai", "yaar", "please", "zara")
+    )
+    reply = _CHAT_PHRASES.get(content)
+    if reply is None:
+        return None
+    return RouteResult(
+        matched=True,
+        intent="chat_reply",
+        tool_name="chat_reply",
+        arguments={"text": reply},
+        description="Reply to greeting",
+        language=language,
+    )
+
+
 def route(text: str) -> RouteResult:
     """Route a text command to a registered tool, or refuse honestly."""
     words = _normalise(text)
@@ -621,6 +697,9 @@ def route(text: str) -> RouteResult:
         )
 
     language = "hi-Latn" if any(w in _HINGLISH_MARKERS for w in words) else "en"
+    chatted = _chat_route(words, language)
+    if chatted is not None:
+        return chatted
     content = tuple(w for w in words if w not in _FILLER)
 
     if content in _HELP_PHRASES:

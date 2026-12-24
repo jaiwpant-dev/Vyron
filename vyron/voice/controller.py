@@ -1,46 +1,55 @@
-"""Push-to-talk voice controller (Alpha 0.8).
+"""Voice controller: push-to-talk + local wake word (Alpha 0.11).
 
-State machine: idle -> recording -> transcribing -> idle. Clicking
-the microphone button (or pressing F9) starts recording; clicking
-again stops and transcribes; recording also auto-stops after
-``max_seconds`` (30 by default) so the microphone can never be left
-open. Transcription runs on a worker thread - the UI never blocks.
+State machine: idle -> recording -> transcribing -> idle, plus
+wake_listening when the user has turned the local "hey VYRON" wake
+word on. Wake listening is off by default (privacy): standby audio
+is processed on-device by the wake detector and discarded; only a
+command recorded after a detection (or a push-to-talk press) is sent
+to Groq Whisper, through exactly the same engine path as typed text.
 
-The transcript is handed to the UI through ``on_transcript``, which
-submits it through exactly the same engine path as typed text, so
-the deterministic router, brain fallback, allowlist, and
-confirmation gates all apply unchanged to spoken commands.
-
-Every failure (no Groq key, no microphone, transcription error) is
-reported through ``on_error`` with a plain-language message and the
-controller returns to idle. Voice problems never crash VYRON and
-never block typed commands. Audio exists only in memory and is
-discarded after transcription.
+Anti-stuck design (Alpha 0.11, after reports of VYRON hanging):
+- Recording ends by itself: silence after speech stops it, a
+  no-speech timeout cancels it, and the hard ``max_seconds`` cap
+  remains. The user never has to press Stop for VYRON to recover.
+- Transcription has a watchdog. If the recorder or the network
+  hangs past ``transcribe_timeout``, the controller returns to
+  Ready (or wake listening) with an honest message and any late
+  result is discarded instead of acting on a stale command.
+- Spoken replies are short (see ``spoken_summary``), announced on a
+  worker thread so the UI never blocks spawning speech, and the
+  synthesiser itself has a hard time cap.
+- Every failure returns to idle/wake-listening; voice problems never
+  crash VYRON and never block typed commands.
 """
 
 from __future__ import annotations
 
 import threading
+import time
 from enum import Enum
 from typing import Callable, Optional
 
 from vyron.voice.recorder import Recorder, RecordingError, SoundDeviceRecorder
 from vyron.voice.stt import GroqWhisperSTT, SpeechToText, SttError
 from vyron.voice.tts import TextToSpeech, WindowsSpeechTTS
+from vyron.voice.wake_word import WakeWordDetector, WakeWordError
 
 # A WAV header is 44 bytes; anything at/below ~0.2s of 16 kHz mono
 # audio cannot contain a command.
 _MIN_WAV_BYTES = 44 + 16000 * 2 // 5
+# RMS level (0..1) that counts as speech for silence detection.
+_SPEECH_RMS = 0.012
 
 
 class VoiceState(str, Enum):
     IDLE = "idle"
+    WAKE_LISTENING = "wake_listening"
     RECORDING = "recording"
     TRANSCRIBING = "transcribing"
 
 
 class VoiceController:
-    """Owns recording, transcription, and spoken replies."""
+    """Owns recording, transcription, wake listening, spoken replies."""
 
     def __init__(
         self,
@@ -50,23 +59,54 @@ class VoiceController:
         max_seconds: float = 30.0,
         muted: bool = False,
         timer_factory: Callable = threading.Timer,
+        wake_detector: Optional[WakeWordDetector] = None,
+        transcribe_timeout: float = 22.0,
+        silence_seconds: float = 1.4,
+        wake_no_speech_seconds: float = 8.0,
+        push_no_speech_seconds: float = 15.0,
+        wake_cooldown_seconds: float = 3.0,
+        wake_reply_delay: float = 0.6,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._recorder = recorder
         self._stt = stt
         self._tts = tts
         self._max_seconds = max(1.0, float(max_seconds))
         self._timer_factory = timer_factory
+        self._wake_detector = wake_detector
+        self._transcribe_timeout = max(1.0, float(transcribe_timeout))
+        self._silence_seconds = max(0.3, float(silence_seconds))
+        self._wake_no_speech = max(1.0, float(wake_no_speech_seconds))
+        self._push_no_speech = max(1.0, float(push_no_speech_seconds))
+        self._wake_cooldown = max(0.0, float(wake_cooldown_seconds))
+        self._wake_reply_delay = max(0.0, float(wake_reply_delay))
+        self._clock = clock
         self.muted = muted
         self._state = VoiceState.IDLE
         self._lock = threading.Lock()
-        self._timer: Optional[threading.Timer] = None
+        self._timer = None            # recording hard cap
+        self._watchdog = None         # transcription watchdog
+        self._pending_timer = None    # delayed wake recording start
         self._worker: Optional[threading.Thread] = None
+        self._announce_worker: Optional[threading.Thread] = None
+        self._announce_lock = threading.Lock()
+        self._generation = 0          # invalidates late results
+        self._wake_enabled = False
+        self._wake_starting = False
+        self._wake_initiated = False
+        self._pending_wake_recording = False
+        self._last_detection = -1e18
+        self._silence_stop = threading.Event()
         # UI callbacks; assigned by the window. Called from worker
         # threads, so the UI must marshal them onto its own thread
         # (MainWindow does this with Qt signals).
         self.on_state_change: Callable[[VoiceState], None] = lambda s: None
         self.on_transcript: Callable[[str], None] = lambda t: None
         self.on_error: Callable[[str], None] = lambda m: None
+        self.on_notice: Callable[[str], None] = lambda m: None
+        self.on_wake_change: Callable[[bool, str], None] = (
+            lambda enabled, message: None
+        )
 
     @property
     def state(self) -> VoiceState:
@@ -76,13 +116,18 @@ class VoiceController:
     def max_seconds(self) -> float:
         return self._max_seconds
 
-    def voice_status(self) -> tuple[bool, str]:
-        """(ready, plain status line) for the UI; never raises.
+    @property
+    def wake_enabled(self) -> bool:
+        return self._wake_enabled
 
-        Checked before the user ever clicks, so a missing package,
-        microphone, or Groq key is visible up front instead of
-        looking like voice silently does nothing.
-        """
+    @property
+    def wake_available(self) -> bool:
+        return self._wake_detector is not None
+
+    # -- status --------------------------------------------------------------
+
+    def voice_status(self) -> tuple[bool, str]:
+        """(ready, plain status line) for the UI; never raises."""
         try:
             if not self._stt.available():
                 return False, (
@@ -101,9 +146,30 @@ class VoiceController:
             if not ready:
                 return False, f"Voice not ready: {reason}"
         return True, (
-            "Voice ready - press Speak, say your command, press "
-            "Stop listening."
+            "Voice ready - press Speak, say your command, and it "
+            "stops by itself when you finish."
         )
+
+    def wake_status(self) -> tuple[bool, str]:
+        """(listening, plain status line) for the wake indicator."""
+        if self._state is VoiceState.WAKE_LISTENING:
+            return True, (
+                "Listening for 'hey VYRON' on this device only. "
+                "Standby audio never leaves the laptop."
+            )
+        if self._wake_enabled and self._wake_starting:
+            return False, "Starting wake-word listening..."
+        if self._wake_enabled:
+            return False, (
+                "Wake word on; it resumes listening after this "
+                "command."
+            )
+        return False, (
+            "Wake word off - microphone closed. Turn it on to say "
+            "'hey VYRON' hands-free."
+        )
+
+    # -- internal helpers ------------------------------------------------------
 
     def _set_state(self, state: VoiceState) -> None:
         self._state = state
@@ -118,137 +184,465 @@ class VoiceController:
         except Exception:
             pass
 
-    # -- recording ---------------------------------------------------------
+    def _notice(self, message: str) -> None:
+        try:
+            self.on_notice(message)
+        except Exception:
+            pass
+
+    def _wake_changed(self, message: str) -> None:
+        try:
+            self.on_wake_change(self._wake_enabled, message)
+        except Exception:
+            pass
+
+    def _make_timer(self, interval, function):
+        timer = self._timer_factory(interval, function)
+        timer.daemon = True
+        timer.start()
+        return timer
+
+    @staticmethod
+    def _cancel(timer) -> None:
+        if timer is not None:
+            try:
+                timer.cancel()
+            except Exception:
+                pass
+
+    def _stt_available(self) -> bool:
+        try:
+            return bool(self._stt.available())
+        except Exception:
+            return False
+
+    # -- wake word -------------------------------------------------------------
+
+    def set_wake_enabled(self, enabled: bool) -> bool:
+        """Turn local wake listening on/off. Never blocks the UI.
+
+        Starting may download the model once, so it runs on a worker
+        thread; the result arrives via ``on_wake_change`` and the
+        state change to WAKE_LISTENING. Returns False only when the
+        request is refused immediately (no detector / no Groq key).
+        """
+        if not enabled:
+            self._wake_enabled = False
+            self._stop_detector()
+            with self._lock:
+                if self._state is VoiceState.WAKE_LISTENING:
+                    self._set_state(VoiceState.IDLE)
+                elif self._pending_wake_recording:
+                    self._cancel_pending_locked()
+                    self._set_state(VoiceState.IDLE)
+            self._wake_changed("Wake word off. Microphone closed.")
+            return True
+        if self._wake_detector is None:
+            self._fail(
+                "Wake-word listening is not available in this "
+                "build. Push-to-talk (Speak / F9) still works."
+            )
+            return False
+        if not self._stt_available():
+            # Do not listen for a wake word whose command could not
+            # be transcribed afterwards.
+            self._fail(
+                "Wake-word commands need a free Groq API key for "
+                "transcription. Add one with "
+                "'.venv\\Scripts\\python.exe -m vyron.setup_brain "
+                "--groq' and restart VYRON. Typed commands still "
+                "work."
+            )
+            return False
+        self._wake_enabled = True
+        self._wake_changed("Starting wake-word listening...")
+        if self._state in (VoiceState.IDLE, VoiceState.WAKE_LISTENING):
+            self._start_detector_async()
+        # If a command is in flight, listening starts when it ends.
+        return True
+
+    def _start_detector_async(self) -> None:
+        if self._wake_detector is None or self._wake_starting:
+            return
+        if getattr(self._wake_detector, "is_running", False):
+            with self._lock:
+                if self._wake_enabled and self._state is VoiceState.IDLE:
+                    self._set_state(VoiceState.WAKE_LISTENING)
+            return
+        self._wake_starting = True
+
+        def run() -> None:
+            error = None
+            try:
+                self._wake_detector.start(self._on_wake_detected)
+            except WakeWordError as exc:
+                error = str(exc)
+            except Exception:
+                error = (
+                    "Wake-word listening could not start. "
+                    "Push-to-talk (Speak / F9) still works."
+                )
+            self._wake_starting = False
+            if error is not None:
+                self._wake_enabled = False
+                with self._lock:
+                    if self._state is VoiceState.WAKE_LISTENING:
+                        self._set_state(VoiceState.IDLE)
+                self._fail(error)
+                self._wake_changed(error)
+                return
+            if not self._wake_enabled:
+                # Turned off while starting (e.g. model download):
+                # close the microphone again immediately.
+                self._stop_detector()
+                return
+            with self._lock:
+                if self._state is VoiceState.IDLE:
+                    self._set_state(VoiceState.WAKE_LISTENING)
+            self._wake_changed(
+                "Wake word on. Say 'hey VYRON', then your command."
+            )
+
+        threading.Thread(
+            target=run, name="vyron-wake-start", daemon=True
+        ).start()
+
+    def _stop_detector(self) -> None:
+        if self._wake_detector is not None:
+            try:
+                self._wake_detector.stop()
+            except Exception:
+                pass
+
+    def _resume_wake_if_enabled(self) -> None:
+        """Back to wake listening after a command, if still enabled."""
+        if not self._wake_enabled:
+            return
+        with self._lock:
+            if self._state is not VoiceState.IDLE:
+                return
+        self._start_detector_async()
+
+    def _on_wake_detected(self) -> None:
+        """Detector callback (worker thread): begin a command."""
+        now = self._clock()
+        with self._lock:
+            if not self._wake_enabled:
+                return
+            if self._state is not VoiceState.WAKE_LISTENING:
+                return
+            if now - self._last_detection < self._wake_cooldown:
+                return  # false-trigger / double-fire guard
+            self._last_detection = now
+            self._wake_initiated = True
+            self._pending_wake_recording = True
+            self._set_state(VoiceState.RECORDING)
+        # Free the microphone for command recording and avoid hearing
+        # our own "Yes?" as another wake word.
+        self._stop_detector()
+        self.announce("Yes?")
+        # Brief pause so "Yes?" is not recorded as part of the
+        # command; the UI already shows Listening.
+        try:
+            self._pending_timer = self._make_timer(
+                self._wake_reply_delay, self._begin_wake_recording
+            )
+        except Exception:
+            self._begin_wake_recording()
+
+    def _begin_wake_recording(self) -> None:
+        with self._lock:
+            if not self._pending_wake_recording:
+                return
+            self._pending_wake_recording = False
+            self._pending_timer = None
+            if self._state is not VoiceState.RECORDING:
+                return
+            started = self._start_recording_locked(wake_initiated=True)
+        if not started:
+            self._resume_wake_if_enabled()
+
+    def _cancel_pending_locked(self) -> None:
+        self._pending_wake_recording = False
+        self._cancel(self._pending_timer)
+        self._pending_timer = None
+
+    # -- recording -------------------------------------------------------------
 
     def toggle(self) -> bool:
         """Microphone button / F9: start, or stop and transcribe."""
         if self._state is VoiceState.RECORDING:
             return self.stop_recording()
-        if self._state is VoiceState.IDLE:
+        if self._state in (VoiceState.IDLE, VoiceState.WAKE_LISTENING):
             return self.start_recording()
-        return False  # Already transcribing; ignore extra clicks.
+        return False  # Transcribing; the watchdog guarantees recovery.
 
     def start_recording(self) -> bool:
+        """Push-to-talk recording (also used after a wake word)."""
         with self._lock:
-            if self._state is not VoiceState.IDLE:
+            if self._state not in (
+                VoiceState.IDLE,
+                VoiceState.WAKE_LISTENING,
+            ):
                 return False
-            try:
-                stt_available = bool(self._stt.available())
-            except Exception:
-                stt_available = False
-            if not stt_available:
-                # Do not open the microphone when transcription
-                # cannot possibly succeed.
-                self._fail(
-                    "Voice input needs a free Groq API key (the same "
-                    "key the Groq brain uses). Add one with "
-                    "'.venv\\Scripts\\python.exe -m vyron.setup_brain --groq' and restart "
-                    "VYRON. Typed commands still work."
-                )
-                return False
-            try:
-                self._recorder.start()
-            except RecordingError as exc:
-                self._fail(str(exc))
-                return False
-            except Exception:
-                self._fail(
-                    "I could not open the microphone. Typed commands "
-                    "still work."
-                )
-                return False
+            was_wake_listening = (
+                self._state is VoiceState.WAKE_LISTENING
+            )
+            self._wake_initiated = False
             self._set_state(VoiceState.RECORDING)
+            started = self._start_recording_locked(wake_initiated=False)
+        if was_wake_listening:
+            # One microphone, one owner: pause wake listening while
+            # recording; it resumes after transcription.
+            self._stop_detector()
+        if not started:
+            self._resume_wake_if_enabled()
+        return started
+
+    def _start_recording_locked(self, wake_initiated: bool) -> bool:
+        """Open the microphone. Caller holds the lock; state RECORDING."""
+        if not self._stt_available():
+            self._set_state(VoiceState.IDLE)
+            self._fail(
+                "Voice input needs a free Groq API key (the same "
+                "key the Groq brain uses). Add one with "
+                "'.venv\\Scripts\\python.exe -m vyron.setup_brain "
+                "--groq' and restart VYRON. Typed commands still "
+                "work."
+            )
+            return False
+        try:
+            self._recorder.start()
+        except RecordingError as exc:
+            self._set_state(VoiceState.IDLE)
+            self._fail(str(exc))
+            return False
+        except Exception:
+            self._set_state(VoiceState.IDLE)
+            self._fail(
+                "I could not open the microphone. Typed commands "
+                "still work."
+            )
+            return False
+        try:
+            self._timer = self._make_timer(
+                self._max_seconds, self._auto_stop
+            )
+        except Exception:
+            # Without the auto-stop timer the microphone could be
+            # left open: stop and fail honestly.
+            self._timer = None
             try:
-                timer = self._timer_factory(
-                    self._max_seconds, self._auto_stop
-                )
-                timer.daemon = True
-                self._timer = timer
-                timer.start()
+                self._recorder.stop()
             except Exception:
-                # Without the auto-stop timer the microphone could
-                # be left open: stop recording and fail honestly
-                # instead of crashing the UI callback.
-                self._timer = None
-                try:
-                    self._recorder.stop()
-                except Exception:
-                    pass
-                self._set_state(VoiceState.IDLE)
-                self._fail(
-                    "I could not start voice recording safely. "
-                    "Typed commands still work."
-                )
-                return False
-            return True
+                pass
+            self._set_state(VoiceState.IDLE)
+            self._fail(
+                "I could not start voice recording safely. Typed "
+                "commands still work."
+            )
+            return False
+        self._start_silence_monitor(wake_initiated)
+        return True
 
     def _auto_stop(self) -> None:
         self.stop_recording()
+
+    # -- silence / no-speech auto-stop ------------------------------------------
+
+    def _start_silence_monitor(self, wake_initiated: bool) -> None:
+        recent_rms = getattr(self._recorder, "recent_rms", None)
+        if not callable(recent_rms):
+            return  # Recorder cannot report levels; manual/max stop.
+        self._silence_stop.clear()
+        no_speech_limit = (
+            self._wake_no_speech if wake_initiated
+            else self._push_no_speech
+        )
+
+        def monitor() -> None:
+            started = self._clock()
+            last_speech: Optional[float] = None
+            while not self._silence_stop.wait(0.1):
+                if self._state is not VoiceState.RECORDING:
+                    return
+                try:
+                    level = float(recent_rms())
+                except Exception:
+                    return
+                now = self._clock()
+                if level >= _SPEECH_RMS:
+                    last_speech = now
+                elif last_speech is not None:
+                    if now - last_speech >= self._silence_seconds:
+                        self.stop_recording()
+                        return
+                elif now - started >= no_speech_limit:
+                    self._cancel_recording_no_speech(wake_initiated)
+                    return
+
+        threading.Thread(
+            target=monitor, name="vyron-silence", daemon=True
+        ).start()
+
+    def _cancel_recording_no_speech(self, wake_initiated: bool) -> None:
+        with self._lock:
+            if self._state is not VoiceState.RECORDING:
+                return
+            self._generation += 1
+            self._cancel(self._timer)
+            self._timer = None
+            self._silence_stop.set()
+            self._set_state(VoiceState.IDLE)
+        try:
+            self._recorder.stop()  # discard; nothing is transcribed
+        except Exception:
+            pass
+        if wake_initiated:
+            self._notice(
+                "I heard the wake word but no command followed, so "
+                "I went back to listening. Say 'hey VYRON' and then "
+                "your command."
+            )
+        else:
+            self._fail(
+                "I did not hear anything, so I stopped listening. "
+                "Press Speak and try again, or type the command."
+            )
+        self._resume_wake_if_enabled()
+
+    # -- stop + transcribe ---------------------------------------------------------
 
     def stop_recording(self) -> bool:
         with self._lock:
             if self._state is not VoiceState.RECORDING:
                 return False
-            if self._timer is not None:
-                self._timer.cancel()
+            if self._pending_wake_recording:
+                # Stopped during the "Yes?" pause: nothing recorded.
+                self._cancel_pending_locked()
+                self._generation += 1
+                self._set_state(VoiceState.IDLE)
+                resume = True
+            else:
+                resume = False
+                self._cancel(self._timer)
                 self._timer = None
-            self._set_state(VoiceState.TRANSCRIBING)
-            worker = threading.Thread(
-                target=self._transcribe_worker, daemon=True
-            )
-            self._worker = worker
-            worker.start()
-            return True
+                self._silence_stop.set()
+                self._generation += 1
+                generation = self._generation
+                self._set_state(VoiceState.TRANSCRIBING)
+                # Watchdog: whatever hangs below, the UI returns to
+                # Ready within transcribe_timeout.
+                try:
+                    self._watchdog = self._make_timer(
+                        self._transcribe_timeout,
+                        lambda: self._transcribe_watchdog(generation),
+                    )
+                except Exception:
+                    self._watchdog = None
+                worker = threading.Thread(
+                    target=self._transcribe_worker,
+                    args=(generation,),
+                    daemon=True,
+                )
+                self._worker = worker
+                worker.start()
+        if resume:
+            self._resume_wake_if_enabled()
+        return True
 
-    def _transcribe_worker(self) -> None:
+    def _transcribe_watchdog(self, generation: int) -> None:
+        with self._lock:
+            if generation != self._generation:
+                return
+            if self._state is not VoiceState.TRANSCRIBING:
+                return
+            self._generation += 1  # discard the late result
+            self._watchdog = None
+            self._set_state(VoiceState.IDLE)
+        self._fail(
+            "Transcription took too long, so I stopped waiting and "
+            "returned to Ready. Check your internet connection and "
+            "try again, or type the command."
+        )
+        self._resume_wake_if_enabled()
+
+    def _transcribe_worker(self, generation: int) -> None:
         transcript: Optional[str] = None
+        error: Optional[str] = None
         try:
             audio_wav = self._recorder.stop()
             if len(audio_wav) <= _MIN_WAV_BYTES:
-                self._fail(
-                    "I did not hear anything. Press the microphone "
-                    "button, speak, then press it again to stop - or "
+                error = (
+                    "I did not hear anything. Press Speak, say your "
+                    "command, and pause - it stops by itself. Or "
                     "type the command."
                 )
             else:
                 transcript = self._stt.transcribe(audio_wav)
         except SttError as exc:
-            self._fail(exc.user_message)
+            error = exc.user_message
         except RecordingError as exc:
-            self._fail(str(exc))
+            error = str(exc)
         except Exception:
-            self._fail(
+            error = (
                 "Voice input failed unexpectedly. Typed commands "
                 "still work."
             )
-        finally:
-            # Back to idle before submitting, so the listening UI
-            # clears and the normal task states take over.
-            with self._lock:
-                self._set_state(VoiceState.IDLE)
-        if transcript:
+        with self._lock:
+            if generation != self._generation:
+                return  # watchdog already recovered; discard stale
+            self._cancel(self._watchdog)
+            self._watchdog = None
+            self._set_state(VoiceState.IDLE)
+        if error:
+            self._fail(error)
+        elif transcript:
             try:
                 self.on_transcript(transcript)
             except Exception:
                 pass
+        self._resume_wake_if_enabled()
 
     def wait_idle(self, timeout: float = 5.0) -> bool:
-        """Block until idle (tests and shutdown)."""
+        """Block until idle/wake-listening (tests and shutdown)."""
         worker = self._worker
         if worker is not None:
             worker.join(timeout)
-        return self._state is VoiceState.IDLE
+        return self._state in (VoiceState.IDLE, VoiceState.WAKE_LISTENING)
 
-    # -- spoken replies ------------------------------------------------------
+    # -- spoken replies ------------------------------------------------------------
 
     def announce(self, text: str) -> bool:
-        """Speak a short reply summary unless muted/unavailable."""
+        """Speak a short reply summary unless muted/unavailable.
+
+        Runs on a worker thread: spawning the speech process can
+        take a moment and must never block the UI thread.
+        """
         if self.muted or self._tts is None or not text.strip():
             return False
-        try:
-            return bool(self._tts.speak(text))
-        except Exception:
-            return False
+        tts = self._tts
+
+        def speak() -> None:
+            with self._announce_lock:
+                try:
+                    tts.speak(text)
+                except Exception:
+                    pass
+
+        worker = threading.Thread(
+            target=speak, name="vyron-announce", daemon=True
+        )
+        self._announce_worker = worker
+        worker.start()
+        return True
+
+    def wait_announce(self, timeout: float = 5.0) -> bool:
+        worker = self._announce_worker
+        if worker is not None:
+            worker.join(timeout)
+            return not worker.is_alive()
+        return True
 
     def stop_speaking(self) -> None:
         if self._tts is not None:
@@ -263,31 +657,42 @@ class VoiceController:
             self.stop_speaking()
 
     def shutdown(self) -> None:
-        if self._timer is not None:
-            self._timer.cancel()
-            self._timer = None
-        if self._state is VoiceState.RECORDING:
-            try:
-                self._recorder.stop()
-            except Exception:
-                pass
-            with self._lock:
+        self._wake_enabled = False
+        self._stop_detector()
+        self._cancel(self._timer)
+        self._cancel(self._watchdog)
+        self._cancel(self._pending_timer)
+        self._timer = self._watchdog = self._pending_timer = None
+        self._silence_stop.set()
+        with self._lock:
+            self._generation += 1
+            self._pending_wake_recording = False
+            if self._state is VoiceState.RECORDING:
+                try:
+                    self._recorder.stop()
+                except Exception:
+                    pass
+            if self._state is not VoiceState.IDLE:
                 self._set_state(VoiceState.IDLE)
         self.stop_speaking()
 
 
 def build_default_voice_controller(settings=None) -> VoiceController:
-    """Real wiring: sounddevice mic, Groq Whisper, Windows voices.
+    """Real wiring: sounddevice mic, Groq Whisper, Windows voices,
+    and the local sherpa-onnx wake-word detector (off until the user
+    enables it, unless VYRON_WAKE_WORD=1 was set deliberately).
 
     The Groq key comes from the existing environment/.env secret
     loader; with no key the controller still builds and reports the
-    missing key honestly when the microphone button is pressed.
+    missing key honestly when voice is used.
     """
     from vyron.config.secrets import get_secret
     from vyron.config.settings import Settings
+    from vyron.voice.wake_word import SherpaWakeWordDetector
 
     settings = settings or Settings.from_env()
-    return VoiceController(
+    detector = SherpaWakeWordDetector(settings.data_dir)
+    controller = VoiceController(
         recorder=SoundDeviceRecorder(),
         stt=GroqWhisperSTT(
             get_secret("GROQ_API_KEY"), model=settings.stt_model
@@ -295,4 +700,10 @@ def build_default_voice_controller(settings=None) -> VoiceController:
         tts=WindowsSpeechTTS(),
         max_seconds=settings.voice_max_seconds,
         muted=not settings.tts_enabled,
+        wake_detector=detector,
+        silence_seconds=settings.voice_silence_seconds,
     )
+    detector.on_status = controller._notice
+    if settings.wake_word_enabled:
+        controller.set_wake_enabled(True)
+    return controller

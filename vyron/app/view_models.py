@@ -40,6 +40,7 @@ _STEP_LABELS = {
 
 _SESSION_LABELS = {
     SessionState.STANDBY: "Standby",
+    SessionState.WAITING_FOR_WAKE_WORD: "Waiting for wake word",
     SessionState.LISTENING: "Listening",
     SessionState.THINKING: "Thinking",
     SessionState.EXECUTING: "Working",

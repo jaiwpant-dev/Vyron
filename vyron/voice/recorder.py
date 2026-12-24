@@ -14,7 +14,9 @@ nothing is written to disk.
 
 from __future__ import annotations
 
+import array
 import io
+import math
 import threading
 import wave
 from typing import Optional, Protocol
@@ -64,6 +66,24 @@ class SoundDeviceRecorder:
     @property
     def is_recording(self) -> bool:
         return self._stream is not None
+
+    def recent_rms(self, seconds: float = 0.3) -> float:
+        """RMS level (0..1) of the most recent audio; 0 if none.
+
+        Used by the controller's silence detection so a spoken
+        command ends by itself instead of waiting for a second
+        button press (or the 30-second cap).
+        """
+        want = max(2, int(self._sample_rate * seconds) * 2)
+        with self._lock:
+            tail = b"".join(self._chunks)[-want:]
+        samples = array.array("h")
+        samples.frombytes(tail[: len(tail) - (len(tail) % 2)])
+        if not samples:
+            return 0.0
+        return math.sqrt(
+            sum(v * v for v in samples) / len(samples)
+        ) / 32768.0
 
     @property
     def recorded_seconds(self) -> float:
