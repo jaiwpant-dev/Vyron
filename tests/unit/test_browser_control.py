@@ -444,8 +444,8 @@ class ToolAndRegistryTest(unittest.TestCase):
             <= names
         )
         for spec in registry.list_specs():
-            if spec.name == "create_github_repo":
-                # Alpha 0.7: consequential, but confirmation-gated.
+            if spec.name in ("create_github_repo", "send_message"):
+                # Consequential, but confirmation-gated (0.7 / 0.9).
                 self.assertEqual(int(spec.risk_tier), 2)
                 self.assertTrue(spec.requires_confirmation)
             else:

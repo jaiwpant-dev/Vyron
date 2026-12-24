@@ -187,10 +187,10 @@ class RegistryValidationTest(unittest.TestCase):
             {"help", "status", "open_app", "open_folder", "system_info",
              "open_website", "web_search", "play_youtube",
              "browser_search_open", "read_current_page",
-             "create_github_repo", "type_into_page"},
+             "create_github_repo", "type_into_page", "send_message"},
         )
         for spec in registry.list_specs():
-            if spec.name == "create_github_repo":
+            if spec.name in ("create_github_repo", "send_message"):
                 self.assertEqual(int(spec.risk_tier), 2, spec.name)
                 self.assertTrue(spec.requires_confirmation)
             else:

@@ -36,6 +36,11 @@ Supported phrasing (after filler words are stripped):
   required; without one the router refuses with guidance.
 - Type a draft into the page: "page mein likho <text>",
   "type karo <text>" (typed only, never sent).
+- Send a message (confirmation-gated): "message bhejo <text>",
+  "bhej do <text>", "send message <text>". The chat must already be
+  open in VYRON's browser with the message box focused; the exact
+  text is typed as a draft and only sent after the user confirms.
+  Without text the router refuses with guidance.
 Only allowlisted app/folder/site IDs can ever be opened.
 """
 
@@ -144,7 +149,7 @@ _HINGLISH_MARKERS = {
     "kya", "haal", "sakte", "bhai", "yaar", "zara", "jara", "mujhe",
     "kitni", "kitna", "baje", "samay", "mera", "meri", "mein",
     "dhoondo", "dhundo", "bajao", "padho", "pehla", "banao",
-    "likho", "repository", "repo",
+    "likho", "repository", "repo", "bhejo", "bhej",
 }
 
 _HELP_PHRASES = {
@@ -210,7 +215,10 @@ _REFUSAL = (
     "current browser page such as 'page par kya hai', creating a "
     "GitHub repository after your confirmation such as 'github par "
     "my-project naam ki private repository banao', typing a draft "
-    "into the page such as 'page mein likho hello', and system "
+    "into the page such as 'page mein likho hello', sending a "
+    "message from the chat open in VYRON's browser after your "
+    "confirmation such as 'message bhejo hello bhai' (click into "
+    "the message box first), and system "
     "information such as 'time kya hai' or 'battery kitni hai'."
 )
 
@@ -519,6 +527,90 @@ def _type_route(text: str, language: str) -> RouteResult | None:
     )
 
 
+_SEND_PATTERNS = (
+    re.compile(
+        r"^\s*(?:vyron[,! ]+)?(?:bhai[, ]+)?"
+        r"message\s+(?:bhejo|bhej\s+do|bhejdo|send\s+karo|send)"
+        r"\s+(.+?)\s*$",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"^\s*(?:vyron[,! ]+)?(?:bhai[, ]+)?"
+        r"(?:bhej\s+do|bhejdo|bhejo)\s+(.+?)\s*$",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"^\s*(?:vyron[,! ]+)?(?:bhai[, ]+)?"
+        r"send\s+(?:a\s+)?message\s+(.+?)\s*$",
+        re.IGNORECASE,
+    ),
+)
+
+_SEND_EMPTY = re.compile(
+    r"^\s*(?:vyron[,! ]+)?(?:bhai[, ]+)?"
+    r"(?:message\s+(?:bhejo|bhej\s+do|bhejdo|send\s+karo|send)"
+    r"|bhej\s+do|bhejdo|bhejo|send\s+(?:a\s+)?message)\s*$",
+    re.IGNORECASE,
+)
+
+_MAX_MESSAGE_LENGTH = 500
+
+
+def _send_route(text: str, language: str) -> RouteResult | None:
+    """ "message bhejo <text>" -> send_message (confirmation in tool).
+
+    Anchored at the start, so drafts and searches that merely
+    contain these words ("page mein likho bhej do hello",
+    "python search karo") keep their existing routes.
+    """
+    stripped = text.strip()
+    if _SEND_EMPTY.match(stripped):
+        return RouteResult(
+            matched=False,
+            language=language,
+            refusal=(
+                "I can send a message from the chat open in "
+                "VYRON's browser, but I need the message text. "
+                "Open the chat, click into the empty message box, "
+                "and say it like this: 'message bhejo hello bhai'. "
+                "I will type it as a draft and ask you to confirm "
+                "the exact message before sending."
+            ),
+        )
+    for pattern in _SEND_PATTERNS:
+        match = pattern.match(stripped)
+        if not match:
+            continue
+        message = match.group(1).strip().strip("\"'")
+        if not message:
+            return None
+        if len(message) > _MAX_MESSAGE_LENGTH:
+            return RouteResult(
+                matched=False,
+                language=language,
+                refusal=(
+                    f"Messages can be at most "
+                    f"{_MAX_MESSAGE_LENGTH} characters in this "
+                    "version, so nothing was typed or sent. "
+                    "Please shorten the message and try again."
+                ),
+            )
+        return RouteResult(
+            matched=True,
+            intent="send_message",
+            tool_name="send_message",
+            arguments={"text": message},
+            # Generic description: the message text itself must
+            # never reach events, activity, or history.
+            description=(
+                "Send a message in the current browser chat "
+                "(confirmation required)"
+            ),
+            language=language,
+        )
+    return None
+
+
 def route(text: str) -> RouteResult:
     """Route a text command to a registered tool, or refuse honestly."""
     words = _normalise(text)
@@ -566,6 +658,10 @@ def route(text: str) -> RouteResult:
             description="Read the current browser page",
             language=language,
         )
+
+    sent = _send_route(text, language)
+    if sent is not None:
+        return sent
 
     repo = _repo_route(text, words, language)
     if repo is not None:

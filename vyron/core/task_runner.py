@@ -38,8 +38,23 @@ ChangeCallback = Callable[[Task], None]
 _POLL_SECONDS = 0.01
 
 # Tools whose output is local-only: shown in the Response panel, never
-# written to the event/activity log (page text, typed text).
-_LOCAL_ONLY_TOOLS = {"read_current_page", "type_into_page"}
+# written to the event/activity log (page text, typed/message text).
+_LOCAL_ONLY_TOOLS = {"read_current_page", "type_into_page", "send_message"}
+
+# Generic step labels for local-only tools, used in every event and
+# summary so typed/message text can never leak through a description.
+_SAFE_STEP_LABELS = {
+    "read_current_page": "Read the current browser page",
+    "type_into_page": "Type a draft into the current page",
+    "send_message": (
+        "Send a message in the current browser chat "
+        "(confirmation required)"
+    ),
+}
+
+
+def _safe_step_label(step: PlanStep) -> str:
+    return _SAFE_STEP_LABELS.get(step.tool_name, step.description)
 
 
 @dataclass
@@ -194,7 +209,11 @@ class TaskRunner:
                 return
 
         summaries = [s.output_summary for s in task.plan_steps if s.output_summary]
-        if planned.reply:
+        # A planner reply could echo typed/message text; local-only
+        # tasks report only the tool's own redacted summary.
+        if planned.reply and not any(
+            s.tool_name in _LOCAL_ONLY_TOOLS for s in task.plan_steps
+        ):
             summaries.insert(0, planned.reply)
         task.result_summary = " ".join(summaries) or "Done."
         task.verification_result = self._overall_verification(task)
@@ -229,7 +248,11 @@ class TaskRunner:
         self._emit(
             EventType.CONFIRMATION_REQUESTED,
             task,
-            f"Confirmation required: {summary}",
+            # The exact summary is panel-only for local-only tools;
+            # events/activity/history get a generic line.
+            "Confirmation required."
+            if step.tool_name in _LOCAL_ONLY_TOOLS
+            else f"Confirmation required: {summary}",
             step,
         )
         self._changed(task)
@@ -304,7 +327,7 @@ class TaskRunner:
                     step.error = "No confirmation within the time limit."
                     task.result_summary = (
                         f"Cancelled: no confirmation for "
-                        f"'{step.description}' within "
+                        f"'{_safe_step_label(step)}' within "
                         f"{self._confirmation_timeout:g} seconds. "
                         "Nothing was executed."
                     )
@@ -312,14 +335,16 @@ class TaskRunner:
                     step.error = "Not confirmed by the user."
                     task.result_summary = (
                         f"Cancelled by you before running: "
-                        f"{step.description}. Nothing was executed."
+                        f"{_safe_step_label(step)}. Nothing was executed."
                     )
                 self._changed(task)
                 return "declined"
 
         task.active_step_id = step.id
         step.transition(StepStatus.RUNNING)
-        self._emit(EventType.STEP_STARTED, task, step.description, step)
+        self._emit(
+            EventType.STEP_STARTED, task, _safe_step_label(step), step
+        )
         self._changed(task)
 
         result_holder: dict[str, ToolResult] = {}
@@ -353,7 +378,7 @@ class TaskRunner:
             step.error = f"Timed out after {spec.timeout_seconds:g} seconds."
             step.verification = VerificationStatus.FAILED
             step.transition(StepStatus.FAILED)
-            task.result_summary = f"{step.description} timed out."
+            task.result_summary = f"{_safe_step_label(step)} timed out."
             self._emit(EventType.STEP_FAILED, task, step.error, step)
             self._changed(task)
             return "failed"
@@ -365,7 +390,8 @@ class TaskRunner:
         self._emit(
             EventType.VERIFICATION_COMPLETED,
             task,
-            f"{step.description}: {plain_verification_label(step.verification)}",
+            f"{_safe_step_label(step)}: "
+            f"{plain_verification_label(step.verification)}",
             step,
         )
         if result.success:
@@ -396,7 +422,7 @@ class TaskRunner:
         task.active_step_id = None
 
     def _finish_cancelled(self, task: Task, token: CancellationToken) -> None:
-        done = [s.description for s in task.completed_steps]
+        done = [_safe_step_label(s) for s in task.completed_steps]
         partial = f" Completed before cancellation: {', '.join(done)}." if done else ""
         if token.kind is CancelKind.ABORT:
             task.result_summary = f"Aborted. Remaining steps were cancelled.{partial}"

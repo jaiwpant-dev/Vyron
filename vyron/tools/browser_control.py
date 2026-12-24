@@ -16,11 +16,16 @@ GitHub repository. The form is filled in the visible browser, then
 VYRON asks for explicit confirmation in its own window and only
 submits after the user confirms. ``type_into_page`` types a draft
 into the focused text box without pressing Enter/send, and refuses
-password fields. Sending messages, deleting, settings changes and
+password fields. Alpha 0.9 adds ``send_message``: the exact text is
+typed as a draft into the focused message box, the user confirms the
+exact text and page in VYRON, and only then is it sent (visible Send
+button if one is found, otherwise Enter). Cancel, timeout, or Stop
+leaves the draft unsent. Deleting, settings changes, payments and
 login/password entry remain unavailable. Page text read by
-``read_current_page`` stays
-on this machine: it is shown in the Response panel, never sent to the
-brain, and not written to task history.
+``read_current_page`` and text typed or sent by ``type_into_page`` /
+``send_message`` stay on this machine: they are shown only in the
+Response/confirmation UI, never sent to the brain as page content,
+and not written to events, the activity log, or task history.
 
 Playwright's sync API is bound to the thread that created it, while
 the task runner executes each step on a fresh thread. The browser
@@ -67,6 +72,15 @@ NO_PAGE_MESSAGE = (
 )
 
 MAX_PAGE_TEXT_LENGTH = 1500
+
+NO_MESSAGE_PAGE_MESSAGE = (
+    "No controlled browser page is open yet, so there is no message "
+    "box to send from. Start VYRON's browser first (for example ask "
+    "me to play a song), open your chat in that browser window, "
+    "click into the message box, and then ask me again. Pages "
+    "opened with 'whatsapp kholo' are in your regular Chrome "
+    "window, which I cannot type into."
+)
 
 _NAV_TIMEOUT_MS = 30_000
 _CLICK_TIMEOUT_MS = 8_000
@@ -483,6 +497,21 @@ class BrowserSession:
 
         return self._submit(_type, timeout=20.0, token=token)
 
+    def send_message(
+        self,
+        text: str,
+        confirm: Callable[[str], Any],
+        token: Optional[CancellationToken] = None,
+    ) -> dict[str, Any]:
+        def _send() -> dict[str, Any]:
+            page = self._current_page()
+            if page is None:
+                raise BrowserControlError(NO_MESSAGE_PAGE_MESSAGE)
+            return send_message_on_page(page, text, confirm, token)
+
+        # Long timeout: includes up to 120s waiting for confirmation.
+        return self._submit(_send, timeout=240.0, token=token)
+
     def close(self) -> None:
         """Close the browser cleanly. Safe to call when never started."""
         if self._thread is None:
@@ -837,6 +866,7 @@ GITHUB_NEW_REPO_URL = "https://github.com/new"
 MAX_REPO_NAME_LENGTH = 100
 MAX_REPO_DESCRIPTION_LENGTH = 350
 MAX_TYPE_TEXT_LENGTH = 500
+MAX_MESSAGE_LENGTH = 500
 
 GITHUB_LOGIN_MESSAGE = (
     "GitHub is asking for a login in VYRON's browser window. Log in "
@@ -892,6 +922,78 @@ _FOCUSED_ELEMENT_JS = """
     || (tag === 'input' && !['password','checkbox','radio','submit',
         'button','file','hidden'].includes(type));
   return {tag, type, editable};
+}
+"""
+
+# Alpha 0.9 message sending. The focused message box is tagged so the
+# exact same element can be re-read after sending (verification: the
+# box cleared). A visible Send/Bhejo button near the box is tagged
+# the same way and clicked through Playwright, so the click is a real
+# user-style click, not a script-dispatched one.
+_MESSAGE_TARGET_JS = """
+() => { /* vyron-message-target */
+  const el = document.activeElement;
+  if (!el) return {tag: '', type: '', editable: false, value: ''};
+  const tag = (el.tagName || '').toLowerCase();
+  const type = (el.getAttribute && el.getAttribute('type') || '').toLowerCase();
+  const editable = !!el.isContentEditable || tag === 'textarea'
+    || (tag === 'input' && !['password','checkbox','radio','submit',
+        'button','file','hidden'].includes(type));
+  let value = '';
+  if (tag === 'input' || tag === 'textarea') value = el.value || '';
+  else if (el.isContentEditable) value = el.innerText || '';
+  if (editable && type !== 'password') {
+    document.querySelectorAll('[data-vyron-message-box]')
+      .forEach(e => e.removeAttribute('data-vyron-message-box'));
+    el.setAttribute('data-vyron-message-box', '1');
+  }
+  return {tag, type, editable, value};
+}
+"""
+
+_MESSAGE_VALUE_JS = """
+() => { /* vyron-message-value */
+  const el = document.querySelector('[data-vyron-message-box="1"]');
+  if (!el) return null;
+  const tag = (el.tagName || '').toLowerCase();
+  if (tag === 'input' || tag === 'textarea') return el.value || '';
+  return el.innerText || '';
+}
+"""
+
+_SEND_BUTTON_JS = """
+() => { /* vyron-send-button */
+  const labelOf = el => (
+    (el.getAttribute && (el.getAttribute('aria-label')
+      || el.getAttribute('title') || el.getAttribute('value')))
+    || el.innerText || el.textContent || '').trim();
+  const usable = el => {
+    const rect = el.getBoundingClientRect();
+    const style = getComputedStyle(el);
+    return rect.width > 0 && rect.height > 0
+      && style.visibility !== 'hidden' && style.display !== 'none'
+      && !el.disabled
+      && el.getAttribute('aria-disabled') !== 'true';
+  };
+  const candidates = Array.from(document.querySelectorAll(
+    'button, [role="button"], input[type="submit"], input[type="button"]'
+  )).filter(el => usable(el) && /^(send|bhejo)\\b/i.test(labelOf(el)));
+  if (!candidates.length) return false;
+  // Prefer the candidate closest to the message box: the smallest
+  // ancestor of the box that also contains a Send button.
+  const target = document.querySelector('[data-vyron-message-box="1"]');
+  let chosen = null;
+  let node = target;
+  for (let depth = 0; depth < 10 && node && !chosen; depth++) {
+    chosen = candidates.find(
+      el => node.contains && node.contains(el)) || null;
+    node = node.parentElement;
+  }
+  chosen = chosen || candidates[0];
+  document.querySelectorAll('[data-vyron-send-button]')
+    .forEach(e => e.removeAttribute('data-vyron-send-button'));
+  chosen.setAttribute('data-vyron-send-button', '1');
+  return true;
 }
 """
 
@@ -1260,32 +1362,47 @@ def create_github_repo_on_page(
     )
 
 
-def type_into_page_on_page(
-    page: Any, text: str, token: Optional[CancellationToken] = None
-) -> dict[str, Any]:
-    """Type a draft into the focused editable element. Never sends."""
-    _check_cancelled(token)
+def _focused_state(page: Any, script: str) -> Mapping[str, Any]:
     try:
-        state = page.evaluate(_FOCUSED_ELEMENT_JS) or {}
+        state = page.evaluate(script) or {}
     except Exception as exc:
         raise BrowserControlError(
             "I could not inspect the current page to type into it."
         ) from exc
-    if isinstance(state, Mapping):
-        field_type = str(state.get("type") or "").lower()
-        editable = bool(state.get("editable"))
-    else:
-        field_type, editable = "", False
+    return state if isinstance(state, Mapping) else {}
+
+
+def _require_focused_editable(state: Mapping[str, Any], box: str) -> None:
+    """Refuse password fields and missing focus. ``box`` names the box
+    in guidance ("text box" for drafts, "message box" for sending)."""
+    field_type = str(state.get("type") or "").lower()
     if field_type == "password":
         raise BrowserControlError(
             "The focused field is a password field. I will not type "
             "into password fields; enter credentials yourself."
         )
-    if not editable:
+    if not state.get("editable"):
         raise BrowserControlError(
-            "No text box is focused in VYRON's browser. Click into "
-            "the text box first, then ask me to type."
+            f"No {box} is focused in VYRON's browser. Click into "
+            f"the {box} first (open the chat in VYRON's browser "
+            "window if it is not open yet), then ask me again."
         )
+
+
+def _require_single_line(text: str) -> None:
+    # A newline typed into a chat box can act as Enter and send the
+    # message before confirmation, so multi-line text is refused.
+    if "\n" in text or "\r" in text:
+        raise BrowserControlError(
+            "I can only type or send a single-line message in this "
+            "version, so nothing was typed. Please give the message "
+            "in one line."
+        )
+
+
+def _type_draft(
+    page: Any, text: str, token: Optional[CancellationToken]
+) -> None:
     _check_cancelled(token)
     try:
         page.keyboard.type(text)
@@ -1293,7 +1410,167 @@ def type_into_page_on_page(
         raise BrowserControlError(
             "Typing into the page failed. The browser is left open."
         ) from exc
+
+
+def type_into_page_on_page(
+    page: Any, text: str, token: Optional[CancellationToken] = None
+) -> dict[str, Any]:
+    """Type a draft into the focused editable element. Never sends."""
+    _check_cancelled(token)
+    _require_single_line(text)
+    state = _focused_state(page, _FOCUSED_ELEMENT_JS)
+    _require_focused_editable(state, "text box")
+    _type_draft(page, text, token)
     return {"chars": len(text)}
+
+
+def message_confirmation_summary(text: str, title: str, host: str) -> str:
+    """Exact-action summary shown only in the confirmation panel.
+
+    It contains the message text, so it must never be written to
+    events, the activity log, or task history.
+    """
+    where = title.strip() or "the current page"
+    if host:
+        where = f"{where} ({host})"
+    return (
+        f"Send this message on {where}?\n\n"
+        f'"{text}"\n\n'
+        "The message is typed as a draft in the message box. It "
+        "will only be sent if you press Confirm. Cancel leaves the "
+        "draft unsent in the box."
+    )
+
+
+def _message_declined_message(outcome: ConfirmationOutcome) -> str:
+    if outcome is ConfirmationOutcome.TIMED_OUT:
+        return (
+            "Cancelled: no confirmation within the time limit, so "
+            "the message was NOT sent. The draft remains unsent in "
+            "the message box."
+        )
+    if outcome is ConfirmationOutcome.STOPPED:
+        return (
+            "Stopped before sending; the message was NOT sent. The "
+            "draft remains unsent in the message box."
+        )
+    return (
+        "Cancelled by you: the message was NOT sent. The draft "
+        "remains unsent in the message box if you want to send it "
+        "yourself."
+    )
+
+
+def _message_box_value(page: Any) -> Optional[str]:
+    try:
+        value = page.evaluate(_MESSAGE_VALUE_JS)
+    except Exception:
+        return None
+    return None if value is None else str(value)
+
+
+def send_message_on_page(
+    page: Any,
+    text: str,
+    confirm: Callable[[str], Any],
+    token: Optional[CancellationToken] = None,
+) -> dict[str, Any]:
+    """Type a draft, ask for confirmation, and only then send it.
+
+    Order is the safety contract: focus/password/empty-box checks,
+    type the exact text as a draft, verify the draft in the box,
+    confirmation gate showing the exact text and page, then exactly
+    one send attempt (visible Send/Bhejo button near the box if one
+    exists - this also covers text areas where Enter means newline -
+    otherwise a single Enter key press). Verification is best
+    effort: the message box clearing means the send is verified;
+    anything else is reported as could-not-confirm, never retried,
+    so the message cannot be sent twice by VYRON.
+    """
+    _check_cancelled(token)
+    _require_single_line(text)
+    if not text.strip():
+        raise BrowserControlError(
+            "I need the message text. Say it like this: 'message "
+            "bhejo hello bhai'."
+        )
+    if len(text) > MAX_MESSAGE_LENGTH:
+        raise BrowserControlError(
+            f"Messages can be at most {MAX_MESSAGE_LENGTH} "
+            "characters in this version, so nothing was typed."
+        )
+    state = _focused_state(page, _MESSAGE_TARGET_JS)
+    _require_focused_editable(state, "message box")
+    if str(state.get("value") or "") != "":
+        raise BrowserControlError(
+            "The message box already contains text, so I did not "
+            "type or send anything - sending would have included "
+            "that text too. Clear the box yourself (or send that "
+            "draft yourself), click into the empty message box, "
+            "and ask me again."
+        )
+    _type_draft(page, text, token)
+    draft = _message_box_value(page)
+    if draft is not None and draft.strip() != text.strip():
+        raise BrowserControlError(
+            "I typed the draft, but the message box does not show "
+            "exactly that text (the page may have changed it), so "
+            "I did not ask to send it. Nothing was sent; please "
+            "check the draft in the message box yourself."
+        )
+    _check_cancelled(token)
+    try:
+        title = re.sub(r"\s+", " ", page.title() or "").strip()
+    except Exception:
+        title = ""
+    host = urlparse(str(getattr(page, "url", "") or "")).netloc
+    summary = message_confirmation_summary(text, title, host)
+    raw_outcome = confirm(summary)
+    if isinstance(raw_outcome, ConfirmationOutcome):
+        outcome = raw_outcome
+    else:
+        outcome = (
+            ConfirmationOutcome.APPROVED
+            if raw_outcome
+            else ConfirmationOutcome.CANCELLED
+        )
+    if not outcome.approved:
+        raise ConfirmationDeclinedError(_message_declined_message(outcome))
+    _check_cancelled(token)
+    # Send exactly once, only now, after explicit confirmation.
+    method = "Enter"
+    try:
+        has_button = bool(page.evaluate(_SEND_BUTTON_JS))
+    except Exception:
+        has_button = False
+    try:
+        if has_button:
+            method = "Send button"
+            page.locator(
+                '[data-vyron-send-button="1"]'
+            ).first.click(timeout=_CLICK_TIMEOUT_MS)
+        else:
+            page.keyboard.press("Enter")
+    except Exception as exc:
+        raise BrowserControlError(
+            "You confirmed, but the send action itself failed, so "
+            "I could not confirm whether the message was sent. "
+            "Please check the chat before trying again, so the "
+            "message is not sent twice."
+        ) from exc
+    # Best-effort verification: a cleared message box means sent.
+    try:
+        page.wait_for_timeout(700)
+    except Exception:
+        pass
+    value = _message_box_value(page)
+    verified = value is not None and value.strip() == ""
+    return {
+        "chars": len(text),
+        "method": method,
+        "verified": verified,
+        "host": host,
+    }
 
 
 class CreateGitHubRepoTool:
@@ -1422,8 +1699,8 @@ class TypeIntoPageTool:
                 "VYRON's controlled browser, as a draft only: it "
                 "never presses Enter and never sends or submits. "
                 "Use for requests like 'page mein likho hello' or "
-                "'type karo hello'. Refuses password fields. "
-                "Sending the message afterwards is not available."
+                "'type karo hello'. Refuses password fields. To "
+                "actually send a message, use send_message instead."
             ),
             input_schema={
                 "text": ArgumentSpec(
@@ -1457,4 +1734,119 @@ class TypeIntoPageTool:
             local_only=True,
         )
         result.verification = VerificationStatus.VERIFIED
+        return result
+
+
+class SendMessageTool:
+    """Tool: send a message from the focused chat box, gated.
+
+    The exact text is typed as a draft first; the user then sees the
+    exact text and page in the confirmation panel and must press
+    Confirm before anything is sent.
+    """
+
+    def __init__(
+        self,
+        session: Optional[BrowserSession] = None,
+        broker: Optional[ConfirmationBroker] = None,
+    ) -> None:
+        self._session = session
+        self._broker = broker
+
+    @property
+    def _browser(self) -> BrowserSession:
+        return self._session or default_browser_session()
+
+    @property
+    def spec(self) -> ToolSpec:
+        return ToolSpec(
+            name="send_message",
+            description=(
+                "Send a message in the chat currently open in "
+                "VYRON's controlled browser. The user must already "
+                "have the chat open with the empty message box "
+                "clicked/focused; this tool cannot choose a person "
+                "or open a chat. The exact text is typed as a "
+                "draft, then the user must confirm the exact text "
+                "and page in VYRON before anything is sent, so it "
+                "is safe to plan when the user explicitly asks to "
+                "send, for example 'message bhejo hello bhai', "
+                "'bhej do hello' or 'send message hello'. Use the "
+                "exact text the user gave; never invent or change "
+                "it. Single line only. Refuses password fields. "
+                "Not for email, login, payment, deleting, or "
+                "settings actions."
+            ),
+            input_schema={
+                "text": ArgumentSpec(
+                    type=str,
+                    required=True,
+                    description=(
+                        "Exact single-line message text to send."
+                    ),
+                    non_empty=True,
+                    max_length=MAX_MESSAGE_LENGTH,
+                )
+            },
+            risk_tier=RiskTier.CONSEQUENTIAL,
+            cancellable=True,
+            timeout_seconds=300.0,
+            idempotent=False,
+            verify=_verified,
+            requires_confirmation=True,
+            confirmation_mode="during",
+            # Generic on purpose: the exact text and page are shown
+            # by the tool itself at confirmation time, in the panel
+            # only, and must never reach events or history.
+            confirmation_summary=lambda args: (
+                "Send a message in the current browser chat? The "
+                "exact message and page will be shown for "
+                "confirmation after it is typed as a draft."
+            ),
+        )
+
+    def __call__(
+        self, arguments: Mapping[str, Any], token: CancellationToken
+    ) -> ToolResult:
+        text = str(arguments.get("text", ""))
+        if self._broker is None:
+            return ToolResult.fail(
+                "Sending a message needs the confirmation dialog, "
+                "which is not available in this run. Nothing was "
+                "typed or sent."
+            )
+        broker = self._broker
+
+        def confirm(summary: str) -> ConfirmationOutcome:
+            return broker.request(summary, token=token)
+
+        try:
+            outcome = self._browser.send_message(text, confirm, token)
+        except BrowserControlError as exc:
+            return ToolResult.fail(str(exc))
+        # The message text itself is not echoed into summaries/logs.
+        where = f" on {outcome['host']}" if outcome["host"] else ""
+        if outcome["verified"]:
+            result = ToolResult.ok(
+                f"Message sent{where}. I checked that the message "
+                "box cleared after sending.",
+                chars=outcome["chars"],
+                method=outcome["method"],
+                host=outcome["host"],
+                local_only=True,
+            )
+            result.verification = VerificationStatus.VERIFIED
+        else:
+            result = ToolResult.ok(
+                f"I pressed {outcome['method']}{where}, but I "
+                "could not confirm the message was sent because "
+                "the message box did not clear. Please check the "
+                "chat before trying again, so the message is not "
+                "sent twice.",
+                chars=outcome["chars"],
+                method=outcome["method"],
+                host=outcome["host"],
+                local_only=True,
+            )
+            result.verification = VerificationStatus.NOT_VERIFIED
         return result

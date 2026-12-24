@@ -1,6 +1,6 @@
 """Built-in tools: help, status, open_app, open_folder, system_info,
 open_website, web_search, play_youtube, browser_search_open,
-read_current_page, create_github_repo, type_into_page."""
+read_current_page, create_github_repo, type_into_page, send_message."""
 
 from __future__ import annotations
 
@@ -26,6 +26,7 @@ from vyron.tools.browser_control import (
     CreateGitHubRepoTool,
     PlayYouTubeTool,
     ReadCurrentPageTool,
+    SendMessageTool,
     TypeIntoPageTool,
 )
 from vyron.tools.system_info import SystemInfoTool
@@ -52,6 +53,12 @@ HELP_TEXT = (
     "repository banao' - I fill the form and only submit after you "
     "press Confirm); type a draft into the focused text box in "
     "VYRON's browser without sending it ('page mein likho hello'); "
+    "send a message from the chat open in VYRON's browser after "
+    "your confirmation ('message bhejo hello bhai' or 'send "
+    "message hello' - open the chat and click into the empty "
+    "message box first; I type the draft, show you the exact "
+    "message and page, and only send after you press Confirm; "
+    "Cancel leaves the draft unsent); "
     "and report system information ('time "
     "kya hai', 'battery kitni hai', 'system info'). Natural phrasing "
     "works too, for example 'vyron, calculator open karo bhai'. "
@@ -111,11 +118,12 @@ def build_default_registry(
     browser_session: Optional[BrowserSession] = None,
     confirmation_broker: Optional[ConfirmationBroker] = None,
 ) -> ToolRegistry:
-    """Registry with the Alpha 0.7 tool set.
+    """Registry with the Alpha 0.9 tool set.
 
     help, status, open_app, open_folder, system_info, open_website,
     web_search, play_youtube, browser_search_open, read_current_page,
-    create_github_repo (confirmation-gated), type_into_page.
+    create_github_repo (confirmation-gated), type_into_page,
+    send_message (confirmation-gated).
 
     ``status_provider`` is wired after engine creation (the engine needs
     the registry first); until then status reports a basic line.
@@ -161,4 +169,6 @@ def build_default_registry(
     registry.register(create_repo.spec, create_repo)
     type_page = TypeIntoPageTool(browser_session)
     registry.register(type_page.spec, type_page)
+    send_message = SendMessageTool(browser_session, confirmation_broker)
+    registry.register(send_message.spec, send_message)
     return registry

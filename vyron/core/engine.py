@@ -103,11 +103,26 @@ class VyronEngine:
                     active.transition(TaskStatus.WAITING_CONFIRMATION)
                 except Exception:
                     pass
+                # The exact summary (which for send_message contains
+                # the message text) is shown in the confirmation
+                # panel only; events/activity/history stay generic
+                # for local-only tools.
+                local_only = any(
+                    step.tool_name
+                    in ("read_current_page", "type_into_page",
+                        "send_message")
+                    for step in active.plan_steps
+                )
                 self.bus.publish(
                     Event(
                         type=EventType.CONFIRMATION_REQUESTED,
                         task_id=active.id,
-                        message=f"Confirmation required: {request.summary}",
+                        message=(
+                            "Confirmation required."
+                            if local_only
+                            else f"Confirmation required: "
+                            f"{request.summary}"
+                        ),
                     )
                 )
                 if self._on_task_change is not None:
@@ -149,8 +164,16 @@ class VyronEngine:
         with self._lock:
             self._tasks[task.id] = task
             self._tokens[task.id] = token
+        # Never put the raw request in an event: it may contain
+        # typed/message text, and events feed the activity log and
+        # SQLite history. The monitor header shows the request from
+        # the in-memory task instead.
         self.bus.publish(
-            Event(type=EventType.TASK_CREATED, task_id=task.id, message=text)
+            Event(
+                type=EventType.TASK_CREATED,
+                task_id=task.id,
+                message="Request received.",
+            )
         )
         self._runner.submit(task, token, confirm)
         return task
@@ -211,7 +234,7 @@ class VyronEngine:
         tools = ", ".join(sorted(s.name for s in self.registry.list_specs()))
         summary = (
             f"VYRON {__version__} is {self._session_state.value}. "
-            f"Active task: {active.original_request if active else 'none'}. "
+            f"Active task: {'running' if active else 'none'}. "
             f"Queued tasks: {queued}. Available tools: {tools}."
         )
         if self._brain_status is not None:

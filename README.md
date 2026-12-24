@@ -9,7 +9,7 @@ The core loop is: **understand → plan → permission check → execute →
 verify → report**. VYRON is an agent that does work, not a chatbot that
 only describes work.
 
-## Current status: Alpha 0.8 (push-to-talk voice)
+## Current status: Alpha 0.9 (message sending with confirmation)
 
 Implemented and tested:
 
@@ -82,9 +82,29 @@ Implemented and tested:
   profile remembers it) and ask again; VYRON never enters
   credentials. `page mein likho hello` types a draft into the
   focused text box in VYRON's browser without pressing Enter or
-  sending anything, and refuses password fields. Sending messages,
-  deleting, changing settings and login/password entry are still
+  sending anything, and refuses password fields. Deleting,
+  changing settings, payments and login/password entry are still
   unavailable.
+- Message sending with confirmation (Alpha 0.9): `message bhejo
+  hello bhai`, `bhej do hello`, or `send message hello` sends a
+  message from the chat already open in VYRON's controlled browser.
+  You open the chat and click into the empty message box yourself -
+  VYRON cannot choose a person or open a chat. VYRON types the exact
+  text as a draft, then shows the exact message and page (title and
+  site) in the confirmation panel; nothing is sent until you press
+  Confirm. Cancel, Stop/Abort, or no answer within 120 seconds
+  leaves the draft unsent in the box. Sending uses a visible
+  Send/Bhejo button near the message box when one exists (this also
+  covers text areas where Enter means newline), otherwise a single
+  Enter press - exactly one send attempt, never retried, so VYRON
+  cannot send twice. If the message box clears afterwards the send
+  is verified; otherwise VYRON honestly reports that it could not
+  confirm and asks you to check the chat before trying again.
+  Password fields, a missing focus, an already-filled message box,
+  multi-line text, and messages over 500 characters are refused
+  before anything is typed. The message text is shown only in the
+  confirmation panel: it is never written to events, the activity
+  log, or SQLite history (including the original request).
 - Push-to-talk voice (Alpha 0.8): press the **Speak** button (or
   **F9** — chosen because Ctrl+Space clashes with input-method and
   editor shortcuts), say the command, and press again to stop.
@@ -260,6 +280,7 @@ Type any of these into the command box:
 - `page par kya hai`
 - `github par my-project naam ki private repository banao`
 - `page mein likho hello bhai`
+- `message bhejo hello bhai` (chat open and message box focused in VYRON's browser first)
 - With the brain enabled: `bhai calculator khol de aur status bhi bata`,
   or `downloads khol ke battery bhi bata`
 - By voice (needs a Groq key): press **Speak (F9)**, say
@@ -396,6 +417,36 @@ button, is held in memory only, and is discarded after
 transcription. There is no standby listening; the "VYRON!" wake
 word arrives in a later version and will run locally.
 
+### Alpha 0.9 exit test
+
+No new install step. `git pull`, then start VYRON with Fn+F5; the
+window title shows `VYRON 0.9.0-alpha`.
+
+1. Start VYRON's controlled browser, for example with
+   `arijit singh song play karo`. In that browser window, open
+   WhatsApp Web (`web.whatsapp.com`) yourself and log in if asked
+   (VYRON never enters credentials; the profile remembers it).
+   Note: `whatsapp kholo` opens your regular Chrome, which VYRON
+   cannot type into - the chat must be in VYRON's browser window.
+2. Open a chat (your own number or a test contact is safest), click
+   into the empty message box, then type in VYRON:
+   `message bhejo hello bhai`. The text appears as a draft in the
+   chat, and a **Confirmation required** panel appears in VYRON
+   showing the exact message and page. Nothing is sent yet.
+3. Press **Cancel** once to prove the gate: VYRON reports the
+   message was NOT sent, and the draft stays in the message box.
+   Clear the draft yourself.
+4. Click into the empty message box again, ask again, and press
+   **Confirm**: the message is sent once, the box clears, and the
+   Response panel reports "Message sent" as checked.
+5. Type `message bhejo` with no text: VYRON asks for the message
+   text instead of inventing one. Click outside the message box
+   and try `bhej do hello`: VYRON honestly says no message box is
+   focused and sends nothing.
+6. Optional: repeat step 4 by voice (**Speak (F9)**, say
+   `message bhejo hello bhai`) - the same confirmation panel must
+   appear before anything is sent.
+
 ## Project layout
 
 ```text
@@ -428,6 +479,12 @@ Qt, so it is fully testable without a GUI.
   require strong confirmation.
 - Verification before claims: a tool returning without an error is not
   automatically "done". Unchecked results are reported as not verified.
+- Confirmation before consequential actions: creating a GitHub
+  repository and sending a chat message both pause for explicit
+  Confirm in VYRON, showing the exact action (for a message, the
+  exact text and page). Cancel, Stop/Abort, or timeout means the
+  action does not happen. Message and draft text is never written
+  to events, the activity log, or SQLite history.
 - Voice is push-to-talk only: the microphone opens solely while
   recording a command, audio is sent to Groq Whisper only for
   transcription and discarded immediately, and spoken replies use

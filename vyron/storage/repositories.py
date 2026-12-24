@@ -7,7 +7,21 @@ from typing import Any, Optional
 
 from vyron.core.events import Event
 from vyron.core.models import Task
+from vyron.core.router import route
 from vyron.storage.db import Database
+
+# Tools whose content is local-only and must never be persisted.
+_LOCAL_ONLY_TOOLS = ("read_current_page", "type_into_page", "send_message")
+# Tools whose text argument / original request must never be stored.
+_TEXT_TOOLS = ("type_into_page", "send_message")
+_SAFE_DESCRIPTIONS = {
+    "read_current_page": "Read the current browser page",
+    "type_into_page": "Type a draft into the current page",
+    "send_message": (
+        "Send a message in the current browser chat "
+        "(confirmation required)"
+    ),
+}
 
 
 class TaskRepository:
@@ -18,16 +32,36 @@ class TaskRepository:
         """Insert or update a task and its plan steps.
 
         Local-only content (page text from read_current_page, draft
-        text from type_into_page) is never persisted: it is shown in
-        the Response panel only and stays out of history, including
-        step arguments.
+        text from type_into_page, message text from send_message) is
+        never persisted: it is shown in the Response/confirmation UI
+        only and stays out of history, including the original
+        request and step arguments. A task is also saved before its
+        plan exists, so a deterministic type/send command is
+        recognised from the request itself and redacted from the
+        very first save; later saves overwrite the request column,
+        which also redacts brain-planned type/send tasks once their
+        steps are known.
         """
         local_only = any(
-            step.tool_name in ("read_current_page", "type_into_page")
+            step.tool_name in _LOCAL_ONLY_TOOLS
             for step in task.plan_steps
         )
+        text_tool = next(
+            (s.tool_name for s in task.plan_steps
+             if s.tool_name in _TEXT_TOOLS),
+            None,
+        )
+        if text_tool is None and not task.plan_steps:
+            routed = route(task.original_request)
+            if routed.matched and routed.tool_name in _TEXT_TOOLS:
+                text_tool = routed.tool_name
+        stored_request = (
+            f"{text_tool} command (text not stored)"
+            if text_tool is not None
+            else task.original_request
+        )
         stored_summary = (
-            "Completed a local-only browser action (content not stored)."
+            "Local-only browser action (content not stored)."
             if local_only
             else task.result_summary
         )
@@ -40,6 +74,7 @@ class TaskRepository:
                     verification_result)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
+                    original_request=excluded.original_request,
                     interpreted_intent=excluded.interpreted_intent,
                     language=excluded.language,
                     status=excluded.status,
@@ -49,12 +84,7 @@ class TaskRepository:
                 """,
                 (
                     task.id,
-                    "type_into_page command (text not stored)"
-                    if any(
-                        s.tool_name == "type_into_page"
-                        for s in task.plan_steps
-                    )
-                    else task.original_request,
+                    stored_request,
                     task.interpreted_intent,
                     task.language,
                     task.status.value,
@@ -78,11 +108,13 @@ class TaskRepository:
                         step.id,
                         task.id,
                         position,
-                        step.description,
+                        _SAFE_DESCRIPTIONS.get(
+                            step.tool_name, step.description
+                        ),
                         step.tool_name,
                         json.dumps(
                             {}
-                            if step.tool_name == "type_into_page"
+                            if step.tool_name in _TEXT_TOOLS
                             else step.arguments,
                             default=str,
                         ),
@@ -91,8 +123,7 @@ class TaskRepository:
                         int(step.requires_confirmation),
                         int(step.cancellable),
                         "Local-only content not stored."
-                        if step.tool_name
-                        in ("read_current_page", "type_into_page")
+                        if step.tool_name in _LOCAL_ONLY_TOOLS
                         else step.output_summary,
                         step.error,
                         step.verification.value,
