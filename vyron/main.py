@@ -54,7 +54,20 @@ def build_engine(settings: Settings | None = None) -> VyronEngine:
     settings = settings or Settings.from_env()
     repository: TaskRepository | None = None
     if settings.history_enabled:
-        repository = TaskRepository(Database(settings.database_path))
+        try:
+            repository = TaskRepository(Database(settings.database_path))
+        except Exception:
+            # A corrupt or unwritable history database must never
+            # stop VYRON from starting: run without history instead.
+            # The error text is not shown (it may contain local
+            # paths); commands, voice, and confirmation all still work.
+            print(
+                "VYRON: task history is unavailable (the local "
+                "history database could not be opened); continuing "
+                "without history.",
+                file=sys.stderr,
+            )
+            repository = None
 
     engine_holder: dict[str, VyronEngine] = {}
 
@@ -95,7 +108,17 @@ def build_engine(settings: Settings | None = None) -> VyronEngine:
 
 
 def main(argv: list[str] | None = None) -> int:
-    from PySide6.QtWidgets import QApplication
+    try:
+        from PySide6.QtWidgets import QApplication
+    except ImportError:
+        print(
+            "VYRON could not start: PySide6 is not installed. Run "
+            "'pip install -r requirements.txt' in the VYRON folder "
+            "(with the project virtual environment active), then "
+            "start VYRON again.",
+            file=sys.stderr,
+        )
+        return 1
 
     from vyron.app.main_window import MainWindow
 

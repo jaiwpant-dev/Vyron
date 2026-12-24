@@ -236,7 +236,19 @@ class MainWindow(QMainWindow):
         if not text:
             return
         self.input.clear()
-        task = self._engine.submit(text)
+        try:
+            task = self._engine.submit(text)
+        except Exception:
+            # A submission failure must surface in the panel, never
+            # crash the window; the command was not run.
+            self.response.show_message(
+                "Failed",
+                "I could not start that command. Nothing was "
+                "executed; please try again.",
+            )
+            self._log.addItem("Command could not be started.")
+            self._log.scrollToBottom()
+            return
         self._current_task_id = task.id
         self.response.show_task(task)
         self.monitor.show_task(task)
@@ -272,7 +284,10 @@ class MainWindow(QMainWindow):
         )
 
     def _on_voice_state(self, state_value: str) -> None:
-        state = VoiceState(state_value)
+        try:
+            state = VoiceState(state_value)
+        except ValueError:
+            return
         if state is VoiceState.RECORDING:
             self.orb.set_state(SessionState.LISTENING)
             self._floating.set_state(SessionState.LISTENING)

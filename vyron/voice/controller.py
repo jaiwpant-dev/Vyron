@@ -103,7 +103,11 @@ class VoiceController:
         with self._lock:
             if self._state is not VoiceState.IDLE:
                 return False
-            if not self._stt.available():
+            try:
+                stt_available = bool(self._stt.available())
+            except Exception:
+                stt_available = False
+            if not stt_available:
                 # Do not open the microphone when transcription
                 # cannot possibly succeed.
                 self._fail(
@@ -125,12 +129,28 @@ class VoiceController:
                 )
                 return False
             self._set_state(VoiceState.RECORDING)
-            timer = self._timer_factory(
-                self._max_seconds, self._auto_stop
-            )
-            timer.daemon = True
-            self._timer = timer
-            timer.start()
+            try:
+                timer = self._timer_factory(
+                    self._max_seconds, self._auto_stop
+                )
+                timer.daemon = True
+                self._timer = timer
+                timer.start()
+            except Exception:
+                # Without the auto-stop timer the microphone could
+                # be left open: stop recording and fail honestly
+                # instead of crashing the UI callback.
+                self._timer = None
+                try:
+                    self._recorder.stop()
+                except Exception:
+                    pass
+                self._set_state(VoiceState.IDLE)
+                self._fail(
+                    "I could not start voice recording safely. "
+                    "Typed commands still work."
+                )
+                return False
             return True
 
     def _auto_stop(self) -> None:

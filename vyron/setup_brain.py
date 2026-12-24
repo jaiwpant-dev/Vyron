@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import getpass
+import math
 import os
 import re
 import sys
@@ -33,6 +34,7 @@ from typing import Callable, Mapping, Optional, Sequence
 
 from vyron.config.dotenv import (
     KEY_ALIASES,
+    safe_cwd,
     candidate_env_files,
     is_placeholder,
     load_dotenv,
@@ -151,7 +153,7 @@ def check_report(
 ) -> str:
     """Diagnostics safe to share: presence and lengths, never values."""
     root = project_root() if root is None else Path(root)
-    cwd = Path.cwd() if cwd is None else Path(cwd)
+    cwd = safe_cwd() if cwd is None else Path(cwd)
     lines = ["VYRON brain setup check (no key values shown):"]
     candidates = candidate_env_files(cwd=cwd, root=root)
     for path in candidates:
@@ -231,6 +233,8 @@ def _settings_from(environ: Mapping[str, str]) -> Settings:
         timeout = float(environ.get("VYRON_BRAIN_TIMEOUT_SECONDS", ""))
     except ValueError:
         timeout = defaults.brain_timeout_seconds
+    if not math.isfinite(timeout):
+        timeout = defaults.brain_timeout_seconds
     return Settings(
         gemini_model=environ.get("VYRON_GEMINI_MODEL", "").strip()
         or defaults.gemini_model,
@@ -238,7 +242,7 @@ def _settings_from(environ: Mapping[str, str]) -> Settings:
         or defaults.groq_model,
         brain_providers=environ.get("VYRON_BRAIN_PROVIDERS", "").strip()
         or defaults.brain_providers,
-        brain_timeout_seconds=max(1.0, timeout),
+        brain_timeout_seconds=min(120.0, max(1.0, timeout)),
     )
 
 
@@ -282,7 +286,7 @@ def self_test_report(
     from vyron.tools.builtin import build_default_registry
 
     root = project_root() if root is None else Path(root)
-    cwd = Path.cwd() if cwd is None else Path(cwd)
+    cwd = safe_cwd() if cwd is None else Path(cwd)
     effective: dict[str, str] = dict(os.environ if environ is None else environ)
     load_dotenv(candidate_env_files(cwd=cwd, root=root), environ=effective)
     settings = _settings_from(effective)
@@ -428,6 +432,13 @@ def main(
         written = write_key(raw, root=root, canonical=canonical)
     except ValueError as exc:
         out(str(exc))
+        return 2
+    except OSError:
+        out(
+            "Could not write the .env file in the project folder. "
+            "Check that the folder is writable (not read-only) and "
+            "try again; nothing was saved."
+        )
         return 2
     out(f"Saved. {label} brain key written to {written} (value not shown).")
     out("Next steps:")

@@ -76,6 +76,18 @@ def project_root() -> Path:
     return Path(__file__).resolve().parents[2]
 
 
+def safe_cwd() -> Path:
+    """Current directory, or the project root if it no longer exists.
+
+    A deleted working directory makes Path.cwd() raise; key setup and
+    startup must degrade to the project folder instead of crashing.
+    """
+    try:
+        return Path.cwd()
+    except OSError:
+        return project_root()
+
+
 def candidate_env_files(
     cwd: Optional[Path] = None, root: Optional[Path] = None
 ) -> list[Path]:
@@ -84,7 +96,7 @@ def candidate_env_files(
     Working directory first, then project root; ``.env.txt`` variants
     last because Windows Notepad often appends ``.txt``.
     """
-    cwd = Path.cwd() if cwd is None else Path(cwd)
+    cwd = safe_cwd() if cwd is None else Path(cwd)
     root = project_root() if root is None else Path(root)
     seen: set[Path] = set()
     candidates: list[Path] = []

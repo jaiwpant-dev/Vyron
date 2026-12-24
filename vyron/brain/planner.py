@@ -216,6 +216,26 @@ class BrainPlanner:
                     }
                 )
                 continue
+            except Exception:
+                # A provider/transport bug (for example an invalid
+                # model name in .env producing a malformed URL) must
+                # degrade to an honest refusal and still try the
+                # fallback provider - never escape as a crash. The
+                # exception text is not shown: it could carry request
+                # details.
+                failures.append(
+                    f"{provider.name}: unexpected provider error"
+                )
+                self.last_failures.append(
+                    {
+                        "provider": provider.name,
+                        "model": provider.model,
+                        "kind": "http",
+                        "status": None,
+                        "detail": "unexpected provider error",
+                    }
+                )
+                continue
             planned = self._validate(raw, deterministic.language)
             if planned is not None:
                 return planned
@@ -251,6 +271,8 @@ class BrainPlanner:
         next provider). A readable but invalid/unsupported plan is an
         honest Refusal - it is never partially executed.
         """
+        if not isinstance(raw, str):
+            return None
         text = raw.strip()
         if text.startswith("```"):
             text = text.strip("`").strip()

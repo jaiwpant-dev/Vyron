@@ -72,9 +72,14 @@ class SoundDeviceRecorder:
         return total / (self._sample_rate * 2)  # mono 16-bit
 
     def _callback(self, indata, frames, time_info, status) -> None:
-        # Runs on PortAudio's thread: copy bytes, never block.
+        # Runs on PortAudio's thread: copy bytes, never block, and
+        # never let an exception escape into the audio callback.
+        try:
+            chunk = bytes(indata)
+        except Exception:
+            return
         with self._lock:
-            self._chunks.append(bytes(indata))
+            self._chunks.append(chunk)
 
     def start(self) -> None:
         if self._stream is not None:

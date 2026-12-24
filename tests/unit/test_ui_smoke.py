@@ -89,7 +89,32 @@ class UiSmokeTests(unittest.TestCase):
             registry, planner=planner, brain_status=planner.status_text
         )
         holder["engine"] = self.engine
-        self.window = MainWindow(self.engine)
+        # Inject a deterministic voice controller: no Groq key, no
+        # microphone, no speech. The smoke test must never touch the
+        # real microphone/TTS or depend on the developer's .env.
+        from vyron.voice.controller import VoiceController
+
+        class _Recorder:
+            started = False
+
+            def start(self):
+                self.started = True
+
+            def stop(self):
+                return b""
+
+        class _NoKeySTT:
+            def available(self):
+                return False
+
+            def transcribe(self, audio_wav):
+                raise AssertionError("must not be called without a key")
+
+        self.voice_recorder = _Recorder()
+        voice = VoiceController(
+            self.voice_recorder, _NoKeySTT(), tts=None, muted=True
+        )
+        self.window = MainWindow(self.engine, voice_controller=voice)
         self.window.show()
 
     def tearDown(self):
@@ -198,6 +223,45 @@ class UiSmokeTests(unittest.TestCase):
         self.assertTrue(self.window.monitor.body_visible)
         # Activity log starts collapsed; response panel is primary.
         self.assertFalse(self.window._log.isVisible())
+
+
+
+    # -- Alpha 0.10.1 final-regression additions ---------------------------
+
+    def test_status_reply_in_response_panel(self):
+        self._submit_and_wait("status")
+        self.assertEqual(self.window.response.headline_text, "Done — checked")
+        self.assertIn("VYRON", self.window.response.body_text)
+        self.assertIn("Brain:", self.window.response.body_text)
+        self._assert_no_raw_wording()
+
+    def test_mic_button_present_and_missing_key_degrades(self):
+        self.assertTrue(self.window.mic_button.isVisible())
+        self.assertIn("Speak (F9)", self.window.mic_button.text())
+        self.window.mic_button.click()
+        self.app.processEvents()
+        # Honest panel, microphone never opened, typed path still fine.
+        self.assertEqual(
+            self.window.response.headline_text, "Voice input unavailable"
+        )
+        self.assertIn("Groq API key", self.window.response.body_text)
+        self.assertFalse(self.voice_recorder.started)
+        self._submit_and_wait("status")
+        self.assertEqual(self.window.response.headline_text, "Done — checked")
+
+    def test_floating_assistant_toggle(self):
+        self.assertFalse(self.window._floating.isVisible())
+        self.window._toggle_floating()
+        self.app.processEvents()
+        self.assertTrue(self.window._floating.isVisible())
+        self.window._toggle_floating()
+        self.app.processEvents()
+        self.assertFalse(self.window._floating.isVisible())
+
+    def test_window_title_shows_version(self):
+        from vyron import __version__
+
+        self.assertEqual(self.window.windowTitle(), f"VYRON {__version__}")
 
 
 if __name__ == "__main__":

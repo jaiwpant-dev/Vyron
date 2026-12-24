@@ -1,6 +1,7 @@
 """VYRON - a personal desktop-automation agent for Windows.
 
-Alpha 0.10: calm premium UI polish over the Alpha 0.9 feature set -
+Alpha 0.10.1: final regression and crash-proofing over the
+Alpha 0.10 calm premium UI and the Alpha 0.9 feature set -
 allowlisted apps, folders, websites, web search, system
 information, browser operation (YouTube play, first Google result,
 read current page), confirmation-gated inside actions (GitHub
@@ -10,5 +11,5 @@ voice (Groq Whisper speech-to-text, offline Windows
 text-to-speech).
 """
 
-__version__ = "0.10.0-alpha"
+__version__ = "0.10.1-alpha"
 __all__ = ["__version__"]

@@ -90,5 +90,8 @@ class FloatingWidget(QWidget):
     def _submit(self) -> None:
         text = self.input.text().strip()
         if text:
-            self._engine.submit(text)
             self.input.clear()
+            try:
+                self._engine.submit(text)
+            except Exception:
+                self._state_label.setText("Error — try again")

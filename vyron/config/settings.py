@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -54,9 +55,14 @@ class Settings:
             timeout = float(os.environ.get("VYRON_BRAIN_TIMEOUT_SECONDS", ""))
         except ValueError:
             timeout = defaults.brain_timeout_seconds
+        if not math.isfinite(timeout):
+            # 'inf'/'nan' in .env would break socket timeouts.
+            timeout = defaults.brain_timeout_seconds
         try:
             voice_max = float(os.environ.get("VYRON_VOICE_MAX_SECONDS", ""))
         except ValueError:
+            voice_max = defaults.voice_max_seconds
+        if not math.isfinite(voice_max):
             voice_max = defaults.voice_max_seconds
         return cls(
             data_dir=Path(data_dir) if data_dir else default_data_dir(),
@@ -67,7 +73,7 @@ class Settings:
             or defaults.groq_model,
             brain_providers=os.environ.get("VYRON_BRAIN_PROVIDERS", "").strip()
             or defaults.brain_providers,
-            brain_timeout_seconds=max(1.0, timeout),
+            brain_timeout_seconds=min(120.0, max(1.0, timeout)),
             stt_model=os.environ.get("VYRON_STT_MODEL", "").strip()
             or defaults.stt_model,
             tts_enabled=os.environ.get("VYRON_TTS", "1") != "0",
