@@ -23,9 +23,17 @@ from typing import Callable, Optional, Protocol
 class ProviderError(Exception):
     """A provider call failed. ``kind`` is safe to show to the user."""
 
-    def __init__(self, provider: str, kind: str, detail: str = "") -> None:
+    def __init__(
+        self,
+        provider: str,
+        kind: str,
+        detail: str = "",
+        status: int | None = None,
+    ) -> None:
         self.provider = provider
         self.kind = kind  # quota | auth | network | timeout | http | bad_response
+        self.detail = detail
+        self.status = status
         super().__init__(f"{provider}: {kind}" + (f" ({detail})" if detail else ""))
 
 
@@ -90,15 +98,29 @@ class OpenAICompatibleProvider:
                 url, headers, json.dumps(body).encode("utf-8"), self._timeout
             )
         except urllib.error.HTTPError as exc:
-            # Never echo the response body: it adds nothing the user can act
-            # on and could contain request details.
             if exc.code == 429:
                 kind = "quota"
             elif exc.code in (401, 403):
                 kind = "auth"
             else:
                 kind = "http"
-            raise ProviderError(self.name, kind, f"HTTP {exc.code}") from None
+            # Extract only the provider's error message for diagnostics.
+            # It is sanitised again before display; the raw body and the
+            # request (which carries the key) are never echoed.
+            message = ""
+            try:
+                body = json.loads(exc.read().decode("utf-8", "replace"))
+                error = body.get("error") if isinstance(body, dict) else None
+                if isinstance(error, dict):
+                    message = str(error.get("message") or "")
+                elif isinstance(error, str):
+                    message = error
+            except Exception:
+                message = ""
+            detail = f"HTTP {exc.code}" + (f": {message}" if message else "")
+            raise ProviderError(
+                self.name, kind, detail, status=exc.code
+            ) from None
         except TimeoutError:
             raise ProviderError(self.name, "timeout") from None
         except urllib.error.URLError as exc:

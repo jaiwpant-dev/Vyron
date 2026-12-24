@@ -13,6 +13,10 @@ the key once and writes the correct line itself:
 ``python -m vyron.setup_brain --check`` prints diagnostics that are
 safe to paste anywhere: which candidate files exist and whether each
 provider key is present (length only, never the value).
+
+``python -m vyron.setup_brain --test`` goes one step further: it makes
+one real planning call (nothing is executed) and prints a safe report
+that can be pasted anywhere for diagnosis.
 """
 
 from __future__ import annotations
@@ -35,6 +39,7 @@ from vyron.config.dotenv import (
     read_env_file,
 )
 from vyron.config.secrets import get_raw_secret, get_secret
+from vyron.config.settings import Settings
 
 _BARE_KEY_LINE = re.compile(
     r"^(?:AIza[0-9A-Za-z_\-]{20,}|AQ\.[0-9A-Za-z_\-]{10,}|gsk_[0-9A-Za-z]{20,})$"
@@ -190,6 +195,154 @@ def check_report(
     return "\n".join(lines)
 
 
+TEST_COMMAND = "mujhe kuch likhna hai"
+
+_KEY_LIKE = re.compile(
+    r"(?:AIza[0-9A-Za-z_\-]{10,}|AQ\.[0-9A-Za-z_\-]{10,}"
+    r"|gsk_[0-9A-Za-z]{10,}|Bearer\s+\S+)"
+)
+
+
+def sanitize_diagnostic(text: str, limit: int = 300) -> str:
+    """Make provider error text safe to paste anywhere.
+
+    Key-like tokens are stripped and the result truncated; provider
+    messages should never contain keys, but diagnostics must be safe
+    even if one ever does.
+    """
+    cleaned = _KEY_LIKE.sub("[redacted]", str(text))
+    cleaned = " ".join(cleaned.split())
+    if len(cleaned) > limit:
+        cleaned = cleaned[: limit - 1].rstrip() + "…"
+    return cleaned
+
+
+def _settings_from(environ: Mapping[str, str]) -> Settings:
+    defaults = Settings()
+    try:
+        timeout = float(environ.get("VYRON_BRAIN_TIMEOUT_SECONDS", ""))
+    except ValueError:
+        timeout = defaults.brain_timeout_seconds
+    return Settings(
+        gemini_model=environ.get("VYRON_GEMINI_MODEL", "").strip()
+        or defaults.gemini_model,
+        groq_model=environ.get("VYRON_GROQ_MODEL", "").strip()
+        or defaults.groq_model,
+        brain_providers=environ.get("VYRON_BRAIN_PROVIDERS", "").strip()
+        or defaults.brain_providers,
+        brain_timeout_seconds=max(1.0, timeout),
+    )
+
+
+def _build_test_providers(settings: Settings, environ: Mapping[str, str]):
+    """Configured providers in order, mirroring vyron.main.build_providers."""
+    from vyron.brain.providers import GeminiProvider, GroqProvider
+
+    available = {}
+    gemini_key = get_secret("GEMINI_API_KEY", environ)
+    if gemini_key:
+        available["gemini"] = GeminiProvider(
+            gemini_key,
+            settings.gemini_model,
+            timeout_seconds=settings.brain_timeout_seconds,
+        )
+    groq_key = get_secret("GROQ_API_KEY", environ)
+    if groq_key:
+        available["groq"] = GroqProvider(
+            groq_key,
+            settings.groq_model,
+            timeout_seconds=settings.brain_timeout_seconds,
+        )
+    providers = []
+    for name in settings.brain_providers.split(","):
+        provider = available.pop(name.strip().lower(), None)
+        if provider is not None:
+            providers.append(provider)
+    providers.extend(available.values())
+    return providers
+
+
+def self_test_report(
+    root: Optional[Path] = None,
+    cwd: Optional[Path] = None,
+    environ: Optional[Mapping[str, str]] = None,
+    providers: Optional[Sequence] = None,
+) -> tuple[str, int]:
+    """One real planning call; safe report + exit code. Executes nothing."""
+    from vyron.brain.planner import BrainPlanner
+    from vyron.core.planner import Plan
+    from vyron.tools.builtin import build_default_registry
+
+    root = project_root() if root is None else Path(root)
+    cwd = Path.cwd() if cwd is None else Path(cwd)
+    effective: dict[str, str] = dict(os.environ if environ is None else environ)
+    load_dotenv(candidate_env_files(cwd=cwd, root=root), environ=effective)
+    settings = _settings_from(effective)
+    if providers is None:
+        providers = _build_test_providers(settings, effective)
+
+    lines = ["VYRON brain self-test (no key values shown):"]
+    for canonical, label, model in (
+        ("GEMINI_API_KEY", "Gemini", settings.gemini_model),
+        ("GROQ_API_KEY", "Groq", settings.groq_model),
+    ):
+        secret = get_secret(canonical, effective)
+        if secret:
+            lines.append(f"- {label} key: present (length {len(secret)}), model {model}")
+        else:
+            lines.append(f"- {label} key: not present, model {model}")
+    order = ", ".join(p.name for p in providers) or "none"
+    lines.append(f"- Provider order: {order}")
+    lines.append(f"- Brain configured: {'yes' if providers else 'no'}")
+    if not providers:
+        lines.append(
+            "- Result: FAILED - no usable API key. "
+            "Run: python -m vyron.setup_brain"
+        )
+        return "\n".join(lines), 1
+
+    lines.append(f'- Test command (planning only, nothing executed): "{TEST_COMMAND}"')
+    registry = build_default_registry()
+    for index, provider in enumerate(providers):
+        planner = BrainPlanner(registry, [provider])
+        result = planner.plan(TEST_COMMAND)
+        if isinstance(result, Plan) and result.steps:
+            steps = "; ".join(
+                f"{step.tool_name}({step.arguments})" for step in result.steps
+            )
+            lines.append(
+                f"- {provider.name} ({provider.model}): SUCCESS - planned {steps}"
+            )
+            lines.append("- Result: OK - the brain can plan free-form requests.")
+            return "\n".join(lines), 0
+        if planner.last_failures:
+            failure = planner.last_failures[0]
+            status = (
+                f"HTTP {failure['status']}, " if failure.get("status") else ""
+            )
+            detail = sanitize_diagnostic(failure.get("detail") or "")
+            lines.append(
+                f"- {provider.name} ({provider.model}): FAILED - "
+                f"{status}category: {failure['kind']}"
+                + (f", provider said: {detail}" if detail else "")
+            )
+        else:
+            reason = sanitize_diagnostic(getattr(result, "reason", ""))
+            lines.append(
+                f"- {provider.name} ({provider.model}): FAILED - "
+                f"model refused/unusable plan: {reason}"
+            )
+        if index + 1 < len(providers):
+            lines.append("- Trying fallback provider...")
+    if len(providers) == 1:
+        lines.append(
+            "- No fallback provider configured (add a free Groq key as "
+            "GROQ_API_KEY in .env for automatic fallback)."
+        )
+    lines.append("- Result: FAILED - see provider error above.")
+    return "\n".join(lines), 1
+
+
 def _default_prompt() -> str:
     try:
         return getpass.getpass("Paste your Gemini API key and press Enter: ")
@@ -215,12 +368,25 @@ def main(
         action="store_true",
         help="Print setup diagnostics without showing any key values.",
     )
+    parser.add_argument(
+        "--test",
+        action="store_true",
+        help=(
+            "Make one real brain planning call (nothing is executed) "
+            "and print a safe diagnostic report."
+        ),
+    )
     args = parser.parse_args(argv)
     root = project_root() if root is None else Path(root)
 
     if args.check:
         out(check_report(root=root))
         return 0
+
+    if args.test:
+        report, code = self_test_report(root=root)
+        out(report)
+        return code
 
     env_path = root / ".env"
     out("VYRON brain setup")

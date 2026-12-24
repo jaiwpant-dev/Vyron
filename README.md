@@ -117,6 +117,14 @@ key values, so the output can be pasted anywhere):
 .venv\Scripts\python.exe -m vyron.setup_brain --check
 ```
 
+If free-form requests still fail, run the brain self-test. It makes
+one real planning call (nothing is executed) and prints the provider,
+model, and any provider error in a form that is safe to share:
+
+```powershell
+.venv\Scripts\python.exe -m vyron.setup_brain --test
+```
+
 Optional fallback: create a free Groq key at
 [GroqCloud](https://console.groq.com/keys) and add `GROQ_API_KEY` to
 the same `.env` file. If Gemini's free quota is exhausted, VYRON

@@ -12,7 +12,15 @@ from vyron.config.dotenv import (
     parse_env_text,
 )
 from vyron.config.secrets import get_secret
-from vyron.setup_brain import check_report, main, validate_key, write_key
+from vyron.brain.providers import ProviderError
+from vyron.setup_brain import (
+    check_report,
+    main,
+    sanitize_diagnostic,
+    self_test_report,
+    validate_key,
+    write_key,
+)
 
 GEMINI_KEY = "AIza" + "A" * 35
 AQ_GEMINI_KEY = "AQ." + "C" * 47
@@ -270,6 +278,124 @@ class SetupHelperTests(unittest.TestCase):
             )
             self.assertEqual(code, 2)
             self.assertFalse((root / ".env").exists())
+
+
+class _FakeProvider:
+    def __init__(self, name, reply=None, error=None):
+        self.name = name
+        self.model = f"{name.lower()}-test-model"
+        self.reply = reply
+        self.error = error
+        self.calls = []
+
+    def complete(self, system_prompt, user_prompt):
+        self.calls.append(user_prompt)
+        if self.error is not None:
+            raise self.error
+        return self.reply
+
+
+_PLAN = (
+    '{"steps": [{"tool": "open_app", "arguments": {"app_id": "notepad"},'
+    ' "description": "Open Notepad"}], "reply": "", "refusal": ""}'
+)
+
+
+class SelfTestTests(unittest.TestCase):
+    def test_success_plans_without_executing_or_leaking(self):
+        provider = _FakeProvider("Gemini", reply=_PLAN)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            report, code = self_test_report(
+                root=root,
+                cwd=root,
+                environ={"GEMINI_API_KEY": GEMINI_KEY},
+                providers=[provider],
+            )
+        self.assertEqual(code, 0)
+        self.assertIn("Brain configured: yes", report)
+        self.assertIn("Provider order: Gemini", report)
+        self.assertIn(f"length {len(GEMINI_KEY)}", report)
+        self.assertIn("SUCCESS", report)
+        self.assertIn("open_app", report)
+        self.assertIn("notepad", report)
+        self.assertNotIn(GEMINI_KEY, report)
+        self.assertEqual(provider.calls, ["mujhe kuch likhna hai"])
+
+    def test_primary_failure_reports_status_and_tries_fallback(self):
+        primary = _FakeProvider(
+            "Gemini",
+            error=ProviderError(
+                "Gemini",
+                "http",
+                f"HTTP 404: model not found for key {GEMINI_KEY}",
+                status=404,
+            ),
+        )
+        fallback = _FakeProvider("Groq", reply=_PLAN)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            report, code = self_test_report(
+                root=root,
+                cwd=root,
+                environ={"GEMINI_API_KEY": GEMINI_KEY, "GROQ_API_KEY": GROQ_KEY},
+                providers=[primary, fallback],
+            )
+        self.assertEqual(code, 0)
+        self.assertIn("FAILED", report)
+        self.assertIn("HTTP 404", report)
+        self.assertIn("category: http", report)
+        self.assertIn("Trying fallback", report)
+        self.assertIn("Groq", report)
+        self.assertNotIn(GEMINI_KEY, report)
+        self.assertNotIn(GROQ_KEY, report)
+
+    def test_all_fail_no_fallback_exit_nonzero(self):
+        primary = _FakeProvider(
+            "Gemini",
+            error=ProviderError("Gemini", "auth", "HTTP 401: bad key", status=401),
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            report, code = self_test_report(
+                root=root,
+                cwd=root,
+                environ={"GEMINI_API_KEY": GEMINI_KEY},
+                providers=[primary],
+            )
+        self.assertEqual(code, 1)
+        self.assertIn("category: auth", report)
+        self.assertIn("No fallback provider configured", report)
+        self.assertIn("Result: FAILED", report)
+
+    def test_no_key_fails_without_calling(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            report, code = self_test_report(
+                root=root, cwd=root, environ={}, providers=[]
+            )
+        self.assertEqual(code, 1)
+        self.assertIn("Brain configured: no", report)
+        self.assertIn("no usable API key", report)
+
+    def test_sanitize_strips_key_like_tokens_and_truncates(self):
+        text = f"error {GEMINI_KEY} and {GROQ_KEY} Bearer abc123 " + "x" * 500
+        cleaned = sanitize_diagnostic(text)
+        self.assertNotIn(GEMINI_KEY, cleaned)
+        self.assertNotIn(GROQ_KEY, cleaned)
+        self.assertNotIn("abc123", cleaned)
+        self.assertIn("[redacted]", cleaned)
+        self.assertLessEqual(len(cleaned), 300)
+
+    def test_main_test_mode_no_key(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            output: list[str] = []
+            # Empty root + no env keys in this process for GEMINI/GROQ is
+            # not guaranteed, so only assert it runs and prints a report.
+            code = main(["--test"], root=root, out=output.append)
+            self.assertIn(code, (0, 1))
+            self.assertIn("self-test", "\n".join(output))
 
 
 if __name__ == "__main__":

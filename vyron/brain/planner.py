@@ -105,6 +105,8 @@ class BrainPlanner:
         self._registry = registry
         self._deterministic = DeterministicPlanner(registry)
         self._providers = list(providers)
+        # Structured diagnostics from the last plan() call (no secrets).
+        self.last_failures: list[dict] = []
 
     @property
     def providers(self) -> list[ChatProvider]:
@@ -137,6 +139,7 @@ class BrainPlanner:
 
         system_prompt = _system_prompt(self._registry)
         failures: list[str] = []
+        self.last_failures = []
         for provider in self._providers:
             try:
                 raw = provider.complete(system_prompt, request)
@@ -144,12 +147,30 @@ class BrainPlanner:
                 failures.append(
                     f"{provider.name}: {_KIND_MESSAGES.get(exc.kind, exc.kind)}"
                 )
+                self.last_failures.append(
+                    {
+                        "provider": provider.name,
+                        "model": provider.model,
+                        "kind": exc.kind,
+                        "status": exc.status,
+                        "detail": exc.detail,
+                    }
+                )
                 continue
             planned = self._validate(raw, deterministic.language)
             if planned is not None:
                 return planned
             failures.append(
                 f"{provider.name}: {_KIND_MESSAGES['bad_response']}"
+            )
+            self.last_failures.append(
+                {
+                    "provider": provider.name,
+                    "model": provider.model,
+                    "kind": "bad_response",
+                    "status": None,
+                    "detail": "unreadable plan",
+                }
             )
 
         return Refusal(
