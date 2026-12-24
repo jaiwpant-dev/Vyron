@@ -279,6 +279,86 @@ class SetupHelperTests(unittest.TestCase):
             self.assertEqual(code, 2)
             self.assertFalse((root / ".env").exists())
 
+    def test_main_groq_writes_preserving_gemini_no_leak(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write_key(AQ_GEMINI_KEY, root=root)
+            output: list[str] = []
+            code = main(
+                ["--groq"],
+                prompt_fn=lambda: GROQ_KEY,
+                root=root,
+                out=output.append,
+            )
+            self.assertEqual(code, 0)
+            joined = "\n".join(output)
+            self.assertNotIn(GROQ_KEY, joined)
+            self.assertNotIn(AQ_GEMINI_KEY, joined)
+            self.assertIn("--test", joined)
+            self.assertIn("console.groq.com/keys", joined)
+            text = (root / ".env").read_text(encoding="utf-8")
+            self.assertEqual(text.count("GROQ_API_KEY="), 1)
+            self.assertIn(f"GROQ_API_KEY={GROQ_KEY}", text)
+            self.assertIn(f"GEMINI_API_KEY={AQ_GEMINI_KEY}", text)
+            env: dict[str, str] = {}
+            load_dotenv([root / ".env"], environ=env)
+            self.assertEqual(env["GROQ_API_KEY"], GROQ_KEY)
+            self.assertEqual(env["GEMINI_API_KEY"], AQ_GEMINI_KEY)
+
+    def test_main_groq_replaces_old_groq_lines_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".env").write_text(
+                f"GEMINI_API_KEY={GEMINI_KEY}\n"
+                f"GROQ_API_KEY={'gsk_' + 'D' * 40}\n"
+                f"GROQ_KEY={'gsk_' + 'E' * 40}\n"
+                f"{'gsk_' + 'F' * 40}\n",
+                encoding="utf-8",
+            )
+            code = main(
+                ["--groq"],
+                prompt_fn=lambda: GROQ_KEY,
+                root=root,
+                out=lambda _line: None,
+            )
+            self.assertEqual(code, 0)
+            text = (root / ".env").read_text(encoding="utf-8")
+            self.assertEqual(text.count("GROQ_API_KEY="), 1)
+            self.assertIn(f"GROQ_API_KEY={GROQ_KEY}", text)
+            self.assertIn(f"GEMINI_API_KEY={GEMINI_KEY}", text)
+            for stale in ("D" * 40, "E" * 40, "F" * 40):
+                self.assertNotIn(stale, text)
+
+    def test_groq_validation_requires_gsk_prefix(self):
+        self.assertEqual(validate_key(GROQ_KEY, "GROQ_API_KEY"), GROQ_KEY)
+        # Surrounding paste text is reduced to the gsk_ token.
+        self.assertEqual(
+            validate_key(f"Your Groq key is {GROQ_KEY} - keep it safe", "GROQ_API_KEY"),
+            GROQ_KEY,
+        )
+        for bad in (GEMINI_KEY, AQ_GEMINI_KEY, "x" * 44, "your-groq-api-key-here"):
+            with self.assertRaises(ValueError):
+                validate_key(bad, "GROQ_API_KEY")
+
+    def test_main_groq_rejects_invalid_and_writes_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write_key(GEMINI_KEY, root=root)
+            before = (root / ".env").read_text(encoding="utf-8")
+            output: list[str] = []
+            code = main(
+                ["--groq"],
+                prompt_fn=lambda: GEMINI_KEY,
+                root=root,
+                out=output.append,
+            )
+            self.assertEqual(code, 2)
+            self.assertIn("gsk_", "\n".join(output))
+            self.assertNotIn(GEMINI_KEY, "\n".join(output))
+            self.assertEqual(
+                (root / ".env").read_text(encoding="utf-8"), before
+            )
+
 
 class _FakeProvider:
     def __init__(self, name, reply=None, error=None):

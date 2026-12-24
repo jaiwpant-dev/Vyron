@@ -127,11 +127,34 @@ model, and any provider error in a form that is safe to share:
 .venv\Scripts\python.exe -m vyron.setup_brain --test
 ```
 
-Optional fallback: create a free Groq key at
-[GroqCloud](https://console.groq.com/keys) and add `GROQ_API_KEY` to
-the same `.env` file. If Gemini's free quota is exhausted, VYRON
-automatically tries Groq. Model IDs and provider order can be changed
-in `.env` (see `.env.example`); defaults are free-tier models.
+### Groq key (fallback, or if Gemini rejects your key)
+
+Groq's free plan works as an automatic fallback: if Gemini fails or
+its free quota is exhausted, VYRON tries Groq next. Groq alone also
+works as the only brain. This matters right now because of a known
+Google issue: some newly created Gemini `AQ.` auth keys are rejected
+with HTTP 401 "API key not valid" even though the key was copied
+correctly. If `--test` shows that error, set up a free Groq key
+instead - no credit card needed:
+
+1. Open [GroqCloud](https://console.groq.com/keys), sign in, and
+   create an API key. Copy it (Groq keys start with `gsk_`).
+2. In the VS Code terminal, in the project folder, run:
+
+   ```powershell
+   .venv\Scripts\python.exe -m vyron.setup_brain --groq
+   ```
+
+3. Paste the key when prompted and press Enter. The input is hidden
+   and the key is saved as `GROQ_API_KEY` in the project `.env` file,
+   preserving any Gemini key already there. Never share your key in
+   chat or anywhere else.
+4. Verify with
+   `.venv\Scripts\python.exe -m vyron.setup_brain --test`, then close
+   VYRON if it is running, start it again (Fn+F5), and type `status`.
+
+Model IDs and provider order can be changed in `.env` (see
+`.env.example`); defaults are free-tier models.
 
 Manual alternative: copy `.env.example` to `.env` in the project root
 and replace `your-gemini-api-key-here` with your key. The loader is

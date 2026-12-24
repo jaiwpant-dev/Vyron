@@ -8,7 +8,9 @@ the key once and writes the correct line itself:
   never echoed, logged, or printed back.
 - Writes/updates ``.env`` in the project root, preserving unrelated
   lines and removing duplicate, alias, or bare-key lines for the same
-  provider so exactly one ``GEMINI_API_KEY=...`` line remains.
+  provider so exactly one key line remains. By default it sets up the
+Gemini key; ``--groq`` sets up a Groq key instead (same hidden-input
+flow, writes ``GROQ_API_KEY=...`` and preserves any Gemini line).
 
 ``python -m vyron.setup_brain --check`` prints diagnostics that are
 safe to paste anywhere: which candidate files exist and whether each
@@ -76,13 +78,19 @@ def validate_key(raw: str, canonical: str = "GEMINI_API_KEY") -> str:
             "nothing was written."
         )
     key = normalize_secret(canonical, cleaned)
+    if canonical == "GROQ_API_KEY" and key is not None and not key.startswith("gsk_"):
+        # Groq keys always start with gsk_; a plausible-looking string
+        # without that prefix is some other credential pasted by
+        # mistake, and saving it would only fail later at call time.
+        key = None
     if key is None:
         expected = _EXPECTED_LENGTH.get(canonical, 39)
         source = _KEY_SOURCE.get(canonical, "the provider console")
+        hint = " Groq keys start with 'gsk_'." if canonical == "GROQ_API_KEY" else ""
         raise ValueError(
             "That does not look like a valid API key "
             f"(received {len(cleaned)} characters; expected about "
-            f"{expected}). Nothing was written. Copy only the key "
+            f"{expected}).{hint} Nothing was written. Copy only the key "
             f"from {source} and try again."
         )
     return key
@@ -343,14 +351,14 @@ def self_test_report(
     return "\n".join(lines), 1
 
 
-def _default_prompt() -> str:
+def _default_prompt(label: str = "Gemini") -> str:
     try:
-        return getpass.getpass("Paste your Gemini API key and press Enter: ")
+        return getpass.getpass(f"Paste your {label} API key and press Enter: ")
     except (EOFError, KeyboardInterrupt):
         raise
     except Exception:
         # Some terminals cannot hide input; fall back to visible input.
-        return input("Paste your Gemini API key and press Enter: ")
+        return input(f"Paste your {label} API key and press Enter: ")
 
 
 def main(
@@ -361,7 +369,18 @@ def main(
 ) -> int:
     parser = argparse.ArgumentParser(
         prog="vyron.setup_brain",
-        description="Set up the free Gemini API key for the VYRON brain.",
+        description=(
+            "Set up a free API key for the VYRON brain "
+            "(Gemini by default, Groq with --groq)."
+        ),
+    )
+    parser.add_argument(
+        "--groq",
+        action="store_true",
+        help=(
+            "Set up a free Groq API key instead of Gemini. Writes "
+            "GROQ_API_KEY to .env, preserving any Gemini key."
+        ),
     )
     parser.add_argument(
         "--check",
@@ -388,26 +407,37 @@ def main(
         out(report)
         return code
 
+    canonical = "GROQ_API_KEY" if args.groq else "GEMINI_API_KEY"
+    label = "Groq" if args.groq else "Gemini"
+    key_url = (
+        "https://console.groq.com/keys"
+        if args.groq
+        else "https://aistudio.google.com/apikey"
+    )
     env_path = root / ".env"
-    out("VYRON brain setup")
+    out(f"VYRON brain setup ({label})")
     out(f"Your key will be saved to: {env_path}")
     out("It stays on this computer only - never share it in chat or GitHub.")
-    out("Get a free key at: https://aistudio.google.com/apikey")
+    out(f"Get a free key at: {key_url}")
     try:
-        raw = (prompt_fn or _default_prompt)()
+        raw = prompt_fn() if prompt_fn is not None else _default_prompt(label)
     except (EOFError, KeyboardInterrupt):
         out("Cancelled; nothing was written.")
         return 2
     try:
-        written = write_key(raw, root=root)
+        written = write_key(raw, root=root, canonical=canonical)
     except ValueError as exc:
         out(str(exc))
         return 2
-    out(f"Saved. Brain key written to {written} (value not shown).")
+    out(f"Saved. {label} brain key written to {written} (value not shown).")
     out("Next steps:")
-    out("1. Close VYRON if it is running, then start it again (Fn+F5).")
-    out("2. Type 'status' - it should report the Gemini brain.")
-    out("3. Try: mujhe kuch likhna hai")
+    out(
+        "1. Verify it works: "
+        ".venv\\Scripts\\python.exe -m vyron.setup_brain --test"
+    )
+    out("2. Close VYRON if it is running, then start it again (Fn+F5).")
+    out(f"3. Type 'status' - it should report the {label} brain.")
+    out("4. Try: mujhe kuch likhna hai")
     return 0
 
 
