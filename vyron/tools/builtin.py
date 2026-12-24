@@ -1,4 +1,5 @@
-"""Built-in tools: help, status, open_app, open_folder, system_info."""
+"""Built-in tools: help, status, open_app, open_folder, system_info,
+open_website, web_search."""
 
 from __future__ import annotations
 
@@ -12,6 +13,11 @@ from vyron.tools.app_launcher import (
     OpenAppTool,
     OpenFolderTool,
 )
+from vyron.tools.browser import (
+    BrowserAdapter,
+    OpenWebsiteTool,
+    WebSearchTool,
+)
 from vyron.tools.system_info import SystemInfoTool
 from vyron.tools.registry import ToolRegistry
 
@@ -23,7 +29,12 @@ HELP_TEXT = (
     "'vscode kholo', 'calculator', or 'browser kholo' for Chrome); "
     "open folders - Downloads, Documents, Desktop, Pictures, Music, "
     "Videos and Home (for example 'downloads kholo' or 'mera "
-    "documents folder'); and report system information ('time kya "
+    "documents folder'); open websites - YouTube, Google, Gmail, "
+    "GitHub, ChatGPT, WhatsApp Web, Instagram and LinkedIn (for "
+    "example 'youtube kholo', 'chrome mein youtube kholo' or 'gmail "
+    "kholo'); search the web (for example 'google par python search "
+    "karo' or 'youtube par lofi music search karo'); and report "
+    "system information ('time kya "
     "hai', 'battery kitni hai', 'system info'). Natural phrasing "
     "works too, for example 'vyron, calculator open karo bhai'."
 )
@@ -72,10 +83,12 @@ def build_default_registry(
     help_provider: Optional[Callable[[], str]] = None,
     folder_adapter: Optional[FolderOpenerAdapter] = None,
     system_info_provider: Optional[Callable[[str], str]] = None,
+    browser_adapter: Optional[BrowserAdapter] = None,
 ) -> ToolRegistry:
-    """Registry with the Alpha 0.5 tool set.
+    """Registry with the Alpha 0.5.1 tool set.
 
-    help, status, open_app, open_folder, system_info.
+    help, status, open_app, open_folder, system_info, open_website,
+    web_search.
 
     ``status_provider`` is wired after engine creation (the engine needs
     the registry first); until then status reports a basic line.
@@ -107,4 +120,8 @@ def build_default_registry(
     registry.register(open_folder.spec, open_folder)
     system_info = SystemInfoTool(system_info_provider)
     registry.register(system_info.spec, system_info)
+    open_website = OpenWebsiteTool(browser_adapter)
+    registry.register(open_website.spec, open_website)
+    web_search = WebSearchTool(browser_adapter)
+    registry.register(web_search.spec, web_search)
     return registry

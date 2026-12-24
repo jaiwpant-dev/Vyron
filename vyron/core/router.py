@@ -17,9 +17,15 @@ Supported phrasing (after filler words are stripped):
           Chrome (the primary browser).
 - Open folder: downloads / documents / desktop / pictures / music /
           videos / home, e.g. "downloads kholo", "mera documents folder".
+- Open website: youtube / google / gmail / github / chatgpt /
+          whatsapp / instagram / linkedin, e.g. "youtube kholo",
+          "chrome mein youtube kholo" (opens YouTube, not just Chrome).
+- Web search: "google par <query> search karo",
+          "youtube par <query> search karo", "<query> search karo"
+          (Google). A search/dhoondo word is required.
 - System info: "time kya hai", "kitne baje hain", "battery kitni hai",
           "system info", "date kya hai".
-Only allowlisted app/folder IDs can ever be opened.
+Only allowlisted app/folder/site IDs can ever be opened.
 """
 
 from __future__ import annotations
@@ -47,6 +53,15 @@ def _folder(phrase: str, folder_id: str, display: str) -> None:
         "folder_id",
         folder_id,
         f"Open {display} folder",
+    )
+
+
+def _site(phrase: str, site_id: str, display: str) -> None:
+    _TARGET_PHRASES[tuple(phrase.split())] = (
+        "open_website",
+        "site_id",
+        site_id,
+        f"Open {display}",
     )
 
 
@@ -82,6 +97,25 @@ _folder("songs", "music", "Music")
 _folder("videos", "videos", "Videos")
 _folder("home", "home", "Home")
 
+_site("youtube", "youtube", "YouTube")
+_site("google", "google", "Google")
+_site("gmail", "gmail", "Gmail")
+_site("github", "github", "GitHub")
+_site("chatgpt", "chatgpt", "ChatGPT")
+_site("chat gpt", "chatgpt", "ChatGPT")
+_site("whatsapp", "whatsapp_web", "WhatsApp Web")
+_site("whatsapp web", "whatsapp_web", "WhatsApp Web")
+_site("instagram", "instagram", "Instagram")
+_site("insta", "instagram", "Instagram")
+_site("linkedin", "linkedin", "LinkedIn")
+
+# Spoken site phrase -> (site_id, display), for "chrome mein youtube".
+_SITE_PHRASES: dict[tuple[str, ...], tuple[str, str]] = {
+    phrase: (value, description.removeprefix("Open "))
+    for phrase, (tool, _arg, value, description) in _TARGET_PHRASES.items()
+    if tool == "open_website"
+}
+
 _OPEN_VERBS = {"open", "launch", "start", "run", "kholo", "khol", "chalao", "chala"}
 
 # Wake words, politeness and Hinglish filler that carry no command meaning.
@@ -97,7 +131,8 @@ _FILLER = {
 _HINGLISH_MARKERS = {
     "kholo", "khol", "chalao", "chala", "madad", "stithi", "batao",
     "kya", "haal", "sakte", "bhai", "yaar", "zara", "jara", "mujhe",
-    "kitni", "kitna", "baje", "samay", "mera", "meri",
+    "kitni", "kitna", "baje", "samay", "mera", "meri", "mein",
+    "dhoondo", "dhundo",
 }
 
 _HELP_PHRASES = {
@@ -154,7 +189,10 @@ _REFUSAL = (
     "I cannot do that yet. In this version I understand: 'help' "
     "(or 'madad'), 'status' (or 'status batao'), opening apps such as "
     "'chrome kholo', 'calculator' or 'vscode kholo', opening folders "
-    "such as 'downloads kholo' or 'mera documents folder', and system "
+    "such as 'downloads kholo' or 'mera documents folder', opening "
+    "websites such as 'youtube kholo' or 'chrome mein youtube kholo', "
+    "searching such as 'google par python search karo' or 'youtube "
+    "par lofi music search karo', and system "
     "information such as 'time kya hai' or 'battery kitni hai'."
 )
 
@@ -174,6 +212,111 @@ class RouteResult:
 
 def _normalise(text: str) -> list[str]:
     return re.findall(r"[a-z0-9]+", text.lower())
+
+
+_BROWSER_WORDS = {("chrome",), ("google", "chrome"), ("browser",), ("edge",)}
+_IN_WORDS = {"mein", "me", "par", "pe", "per"}
+_SEARCH_WORDS = {"search", "dhoondo", "dhundo", "dhoondho"}
+_QUERY_EDGE_WORDS = _FILLER | _OPEN_VERBS | _SEARCH_WORDS | {
+    "play", "batao", "dikhao", "for", "on",
+}
+_MAX_QUERY_LENGTH = 200
+
+
+def _clean_query(words: list[str]) -> str:
+    while words and words[0] in _QUERY_EDGE_WORDS:
+        words = words[1:]
+    while words and words[-1] in _QUERY_EDGE_WORDS:
+        words = words[:-1]
+    return " ".join(words)
+
+
+def _search_route(words: list[str], language: str) -> RouteResult | None:
+    """Deterministic web search, only with an explicit search word.
+
+    Handles "youtube/google par <query> search karo|chalao",
+    "<query> search karo|dhoondo" and "search <query>". Two-thing
+    requests ("... aur ...") are left for the brain planner.
+    """
+    if "aur" in words or "and" in words:
+        return None
+    engine = "google"
+    query_words: list[str] | None = None
+
+    # "<engine> par/mein <query> ..." with a search/play word present.
+    if len(words) >= 3 and words[0] in ("youtube", "google") \
+            and words[1] in _IN_WORDS:
+        rest = words[2:]
+        if any(w in _SEARCH_WORDS or w in ("chalao", "chala", "play")
+               for w in rest):
+            engine = words[0]
+            query_words = rest
+    # "search <query>" / "search for <query>".
+    elif words and words[0] == "search":
+        query_words = words[1:]
+    # "<query> search karo" / "<query> dhoondo".
+    elif any(w in _SEARCH_WORDS for w in words):
+        idx = next(i for i, w in enumerate(words) if w in _SEARCH_WORDS)
+        query_words = words[:idx] + words[idx + 1:]
+
+    if query_words is None:
+        return None
+    query = _clean_query(query_words)
+    if not query or len(query) > _MAX_QUERY_LENGTH:
+        return None
+    if any(w in _OPEN_VERBS for w in query.split()):
+        return None
+    display = "YouTube" if engine == "youtube" else "Google"
+    return RouteResult(
+        matched=True,
+        intent="web_search",
+        tool_name="web_search",
+        arguments={"query": query, "engine": engine},
+        description=f"Search {display} for '{query}'",
+        language=language,
+    )
+
+
+def _browser_site_route(
+    content: tuple[str, ...], language: str
+) -> RouteResult | None:
+    """ "chrome mein youtube kholo" -> open YouTube (not just Chrome).
+
+    Also handles "youtube chrome mein kholo". Anything else remaining
+    refuses deterministically; the brain handles multi-step requests.
+    """
+    words = [w for w in content if w not in _OPEN_VERBS]
+    for browser in _BROWSER_WORDS:
+        n = len(browser)
+        # <browser> mein/par <site>
+        if tuple(words[:n]) == browser and len(words) > n \
+                and words[n] in _IN_WORDS:
+            site = _SITE_PHRASES.get(tuple(words[n + 1:]))
+            if site is not None:
+                site_id, display = site
+                return RouteResult(
+                    matched=True,
+                    intent="open_website",
+                    tool_name="open_website",
+                    arguments={"site_id": site_id},
+                    description=f"Open {display}",
+                    language=language,
+                )
+        # <site> <browser> mein/par
+        if len(words) > n and tuple(words[-n - 1:-1]) == browser \
+                and words[-1] in _IN_WORDS:
+            site = _SITE_PHRASES.get(tuple(words[:-n - 1]))
+            if site is not None:
+                site_id, display = site
+                return RouteResult(
+                    matched=True,
+                    intent="open_website",
+                    tool_name="open_website",
+                    arguments={"site_id": site_id},
+                    description=f"Open {display}",
+                    language=language,
+                )
+    return None
 
 
 def route(text: str) -> RouteResult:
@@ -214,6 +357,19 @@ def route(text: str) -> RouteResult:
             description="Report system information",
             language=language,
         )
+
+    searched = _search_route(words, language)
+    if searched is not None:
+        return searched
+
+    # "chrome mein youtube kholo": keep in-words that filler removal
+    # would otherwise drop ("me"), then match browser + site exactly.
+    in_content = tuple(
+        w for w in words if w not in _FILLER or w in _IN_WORDS
+    )
+    browser_site = _browser_site_route(in_content, language)
+    if browser_site is not None:
+        return browser_site
 
     # Bare target name, or target name with an open verb; nothing else may
     # remain, so ambiguous requests (two targets, or target + unrelated

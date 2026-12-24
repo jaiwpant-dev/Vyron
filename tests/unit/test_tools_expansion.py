@@ -100,9 +100,7 @@ class RouterAppsTest(unittest.TestCase):
     def test_unlisted_and_ambiguous_still_refused(self):
         for text in [
             "spotify kholo",
-            "whatsapp kholo",
             "chrome aur edge kholo",
-            "chrome mein youtube kholo",
             "settings band karo",
         ]:
             self.assertFalse(route(text).matched, text)
@@ -185,7 +183,9 @@ class RegistryValidationTest(unittest.TestCase):
         registry, _, _ = make_registry()
         names = {spec.name for spec in registry.list_specs()}
         self.assertEqual(
-            names, {"help", "status", "open_app", "open_folder", "system_info"}
+            names,
+            {"help", "status", "open_app", "open_folder", "system_info",
+             "open_website", "web_search"},
         )
         for spec in registry.list_specs():
             self.assertLessEqual(int(spec.risk_tier), 1, spec.name)

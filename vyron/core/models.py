@@ -215,6 +215,9 @@ class ArgumentSpec:
     required: bool = True
     allowed_values: Optional[frozenset[Any]] = None
     description: str = ""
+    # String constraints, enforced by the registry before execution.
+    non_empty: bool = False
+    max_length: Optional[int] = None
 
 
 @dataclass(frozen=True)

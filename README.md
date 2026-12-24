@@ -9,7 +9,7 @@ The core loop is: **understand → plan → permission check → execute →
 verify → report**. VYRON is an agent that does work, not a chatbot that
 only describes work.
 
-## Current status: Alpha 0.5 (more apps, folders and system info)
+## Current status: Alpha 0.5.1 (websites and web search)
 
 Implemented and tested:
 
@@ -43,6 +43,16 @@ Implemented and tested:
 - Folder tool (Alpha 0.5): opens allowlisted user folders -
   Downloads, Documents, Desktop, Pictures, Music, Videos and Home -
   in File Explorer, resolved from the user profile in code.
+- Website tool (Alpha 0.5.1): opens allowlisted websites - YouTube,
+  Google, Gmail, GitHub, ChatGPT, WhatsApp Web, Instagram and
+  LinkedIn - in Chrome if installed, otherwise the default browser.
+  `chrome mein youtube kholo` opens YouTube itself, not just Chrome.
+  Site URLs are fixed in code; arbitrary URLs are refused, and VYRON
+  honestly reports that it cannot confirm the page finished loading.
+- Web search tool (Alpha 0.5.1): `google par python search karo`,
+  `youtube par lofi music search karo`, or `<query> search karo`
+  (Google). The query is length-capped and URL-encoded into a fixed
+  search template, so it can never change the destination host.
 - System information tool (Alpha 0.5, read-only): current time and
   date, battery level/charging state, OS, CPU, RAM and disk summary,
   using only the Python standard library. Anything that cannot be
@@ -221,6 +231,19 @@ you open it.
    appear in the Response panel.
 7. Type `spotify kholo`: VYRON declines honestly - it is not on the
    allowlist yet.
+
+### Alpha 0.5.1 exit test
+
+1. `git pull`, then start VYRON with Fn+F5. The window title shows
+   `VYRON 0.5.1-alpha`.
+2. Type `chrome mein youtube kholo`: YouTube opens in Chrome (not
+   just an empty Chrome window). The Response panel says "Done —
+   could not confirm", because page loading cannot be verified.
+3. Type `gmail kholo` and `github kholo`: each site opens.
+4. Type `youtube par lofi music search karo`: YouTube search results
+   for "lofi music" open.
+5. Type `google par python search karo`: Google results open.
+6. Type `spotify kholo`: VYRON still declines honestly.
 
 ## Project layout
 

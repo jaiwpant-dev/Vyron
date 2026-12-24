@@ -91,6 +91,22 @@ class ToolRegistry:
                     f"Argument {arg_name}={value!r} is not in the allowlist "
                     f"{sorted(map(repr, arg_spec.allowed_values))}"
                 )
+            if isinstance(value, str) and (
+                arg_spec.non_empty or arg_spec.max_length is not None
+            ):
+                value = value.strip()
+                if arg_spec.non_empty and not value:
+                    raise RegistryError(
+                        f"Argument {arg_name} must not be empty"
+                    )
+                if (
+                    arg_spec.max_length is not None
+                    and len(value) > arg_spec.max_length
+                ):
+                    raise RegistryError(
+                        f"Argument {arg_name} is too long "
+                        f"(maximum {arg_spec.max_length} characters)"
+                    )
             clean[arg_name] = value
         return clean
 

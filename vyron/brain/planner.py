@@ -36,7 +36,8 @@ _NOT_CONFIGURED = (
     "in the project folder and paste a free Gemini API key to enable "
     "them. Built-in "
     "commands still work: 'help', 'status', 'chrome kholo', "
-    "'downloads kholo', 'battery kitni hai'."
+    "'chrome mein youtube kholo', 'downloads kholo', "
+    "'battery kitni hai'."
 )
 
 _KIND_MESSAGES = {
@@ -59,6 +60,10 @@ def _tool_schema_text(registry: ToolRegistry) -> str:
                 allowed = " one of " + ", ".join(
                     sorted(repr(v) for v in arg_spec.allowed_values)
                 )
+            if arg_spec.max_length is not None:
+                allowed += f", non-empty, at most {arg_spec.max_length} characters"
+            if not arg_spec.required:
+                allowed += ", optional"
             args.append(f"{arg_name}: {arg_spec.type.__name__}{allowed}")
         lines.append(f"- {spec.name}({'; '.join(args)}): {spec.description}")
     return "\n".join(lines)
@@ -81,10 +86,18 @@ def _system_prompt(registry: ToolRegistry) -> str:
         "satisfy the request.\n"
         "- Only the tools listed above exist. Never invent tools, "
         "applications, file paths, or shell commands.\n"
+        "- Opening a website inside a browser is ONE open_website "
+        "step: 'chrome mein youtube kholo' means "
+        "open_website(site_id='youtube') only - never also open "
+        "Chrome as a separate step.\n"
+        "- Search requests are one web_search step: engine 'youtube' "
+        "for YouTube searches, 'google' otherwise; the query is "
+        "plain search text, never a URL.\n"
         "- If the request needs a capability that is not listed (for "
-        "example an unlisted app or folder, typing, deleting or "
+        "example an unlisted app, folder or website, an arbitrary "
+        "URL, typing into a page, clicking, logging in, deleting or "
         "closing anything, shutting down, changing settings, "
-        "searching the web, or general chat/questions), return "
+        "or general chat/questions), return "
         'empty steps and a short honest "refusal" explaining what '
         "VYRON can currently do instead.\n"
         "- If the request is ambiguous, return empty steps and ask one "
