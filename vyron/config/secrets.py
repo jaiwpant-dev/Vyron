@@ -15,26 +15,61 @@ from __future__ import annotations
 import os
 from typing import Mapping, Optional
 
-from vyron.config.dotenv import KEY_ALIASES, is_placeholder
+from vyron.config.dotenv import (
+    KEY_ALIASES,
+    clean_secret_value,
+    is_placeholder,
+    normalize_secret,
+)
 
 _KNOWN_KEYS = tuple(KEY_ALIASES)
 
 
-def get_secret(
-    name: str, environ: Optional[Mapping[str, str]] = None
-) -> Optional[str]:
+def _raw_values(
+    name: str, environ: Optional[Mapping[str, str]]
+) -> list[str]:
     if name not in _KNOWN_KEYS:
         raise ValueError(f"Unknown secret name: {name}")
     env: Mapping[str, str] = os.environ if environ is None else environ
     # Exact canonical/alias names first, then any case variation.
     lowered = {key.lower(): value for key, value in env.items()}
+    values: list[str] = []
     for alias in KEY_ALIASES[name]:
         raw = env.get(alias)
         if raw is None:
             raw = lowered.get(alias.lower(), "")
-        value = raw.strip().strip('"').strip("'").strip()
+        value = clean_secret_value(raw)
         if not is_placeholder(value):
-            return value
+            values.append(value)
+    return values
+
+
+def get_raw_secret(
+    name: str, environ: Optional[Mapping[str, str]] = None
+) -> Optional[str]:
+    """First non-placeholder raw value, even if it looks bogus.
+
+    Diagnostics use this to report a present-but-wrong key (for
+    example a 529-character repeated paste) without showing it.
+    """
+    values = _raw_values(name, environ)
+    return values[0] if values else None
+
+
+def get_secret(
+    name: str, environ: Optional[Mapping[str, str]] = None
+) -> Optional[str]:
+    """First usable key for a provider, or None.
+
+    Values are normalised (see ``normalize_secret``): a repeated or
+    debris-carrying paste is reduced to the real key, while an
+    unrecoverable blob counts as not configured rather than being
+    sent to the provider.
+    """
+    for value in _raw_values(name, environ):
+        normalized = normalize_secret(name, value)
+        if normalized is not None:
+            return normalized
     return None
 
 

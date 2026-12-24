@@ -15,6 +15,7 @@ from vyron.config.secrets import get_secret
 from vyron.setup_brain import check_report, main, validate_key, write_key
 
 GEMINI_KEY = "AIza" + "A" * 35
+AQ_GEMINI_KEY = "AQ." + "C" * 47
 GROQ_KEY = "gsk_" + "B" * 40
 
 
@@ -134,6 +135,86 @@ class SetupHelperTests(unittest.TestCase):
         for bad in ("", "   ", "your-gemini-api-key-here", "two words"):
             with self.assertRaises(ValueError):
                 validate_key(bad)
+
+    def test_validate_key_accepts_aiza_and_aq_formats(self):
+        self.assertEqual(validate_key(GEMINI_KEY), GEMINI_KEY)
+        self.assertEqual(validate_key(AQ_GEMINI_KEY), AQ_GEMINI_KEY)
+        self.assertEqual(
+            validate_key(GROQ_KEY, "GROQ_API_KEY"), GROQ_KEY
+        )
+
+    def test_repeated_paste_extracts_one_key(self):
+        # The reported failure: the key pasted over and over into the
+        # setup prompt produced a 529-character stored value.
+        repeated = (GEMINI_KEY * 14)[:529]
+        self.assertEqual(len(repeated), 529)
+        self.assertEqual(validate_key(repeated), GEMINI_KEY)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = write_key(repeated, root=root)
+            self.assertEqual(
+                path.read_text(encoding="utf-8"),
+                f"GEMINI_API_KEY={GEMINI_KEY}\n",
+            )
+
+    def test_paste_with_surrounding_text_extracts_key(self):
+        self.assertEqual(
+            validate_key(f"Your API key is {GEMINI_KEY} - keep it safe"),
+            GEMINI_KEY,
+        )
+        self.assertEqual(
+            validate_key(f"{AQ_GEMINI_KEY} {AQ_GEMINI_KEY}"),
+            AQ_GEMINI_KEY,
+        )
+
+    def test_long_junk_rejected_and_nothing_written(self):
+        junk = "x" * 529
+        with self.assertRaises(ValueError) as ctx:
+            validate_key(junk)
+        self.assertIn("529", str(ctx.exception))
+        self.assertIn("expected about 39", str(ctx.exception))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with self.assertRaises(ValueError):
+                write_key(junk, root=root)
+            self.assertFalse((root / ".env").exists())
+
+    def test_get_secret_rejects_long_junk_recovers_repeated(self):
+        self.assertIsNone(
+            get_secret("GEMINI_API_KEY", {"GEMINI_API_KEY": "x" * 529})
+        )
+        self.assertEqual(
+            get_secret(
+                "GEMINI_API_KEY",
+                {"GEMINI_API_KEY": (GEMINI_KEY * 14)[:529]},
+            ),
+            GEMINI_KEY,
+        )
+
+    def test_check_report_flags_long_wrong_key(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".env").write_text(
+                "GEMINI_API_KEY=" + "x" * 529 + "\n", encoding="utf-8"
+            )
+            report = check_report(root=root, cwd=root, environ={})
+            self.assertIn("present but looks wrong", report)
+            self.assertIn("length 529", report)
+            self.assertIn("expected about 39", report)
+            self.assertIn("Brain configured: no", report)
+
+    def test_check_report_flags_repeated_key_but_recovers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".env").write_text(
+                "GEMINI_API_KEY=" + (GEMINI_KEY * 14)[:529] + "\n",
+                encoding="utf-8",
+            )
+            report = check_report(root=root, cwd=root, environ={})
+            self.assertIn("present but looks wrong", report)
+            self.assertIn("length 529", report)
+            self.assertIn("Brain configured: yes", report)
+            self.assertNotIn(GEMINI_KEY, report)
 
     def test_check_report_never_shows_values(self):
         with tempfile.TemporaryDirectory() as tmp:

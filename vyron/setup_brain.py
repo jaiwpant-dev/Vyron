@@ -30,12 +30,22 @@ from vyron.config.dotenv import (
     candidate_env_files,
     is_placeholder,
     load_dotenv,
+    normalize_secret,
     project_root,
     read_env_file,
 )
-from vyron.config.secrets import get_secret
+from vyron.config.secrets import get_raw_secret, get_secret
 
-_BARE_KEY_LINE = re.compile(r"^(AIza[0-9A-Za-z_\-]{26,}|gsk_[0-9A-Za-z_\-]{20,})$")
+_BARE_KEY_LINE = re.compile(
+    r"^(?:AIza[0-9A-Za-z_\-]{20,}|AQ\.[0-9A-Za-z_\-]{10,}|gsk_[0-9A-Za-z]{20,})$"
+)
+
+# Typical key lengths, used only for human-readable diagnostics.
+_EXPECTED_LENGTH = {"GEMINI_API_KEY": 39, "GROQ_API_KEY": 44}
+_KEY_SOURCE = {
+    "GEMINI_API_KEY": "AI Studio",
+    "GROQ_API_KEY": "the Groq console",
+}
 
 
 def clean_key(raw: str) -> str:
@@ -43,20 +53,32 @@ def clean_key(raw: str) -> str:
     return raw.strip().strip('"').strip("'").strip()
 
 
-def validate_key(raw: str) -> str:
-    """Return the cleaned key or raise ValueError with a safe message."""
-    key = clean_key(raw)
-    if not key:
+def validate_key(raw: str, canonical: str = "GEMINI_API_KEY") -> str:
+    """Return the usable key or raise ValueError with a safe message.
+
+    A paste containing surrounding text or the same key repeated is
+    reduced to the first recognisable key token. Anything else that
+    is not a plausible key (20-100 chars, key charset) is refused and
+    nothing is written - this stops a several-hundred-character
+    repeated paste from being saved as if it were a key.
+    """
+    cleaned = clean_key(raw)
+    if not cleaned:
         raise ValueError("No key was entered; nothing was written.")
-    if is_placeholder(key):
+    if is_placeholder(cleaned):
         raise ValueError(
             "That looks like the placeholder text, not a real key; "
             "nothing was written."
         )
-    if any(ch.isspace() for ch in key):
+    key = normalize_secret(canonical, cleaned)
+    if key is None:
+        expected = _EXPECTED_LENGTH.get(canonical, 39)
+        source = _KEY_SOURCE.get(canonical, "the provider console")
         raise ValueError(
-            "The key contains spaces, so it was probably copied "
-            "incompletely; nothing was written."
+            "That does not look like a valid API key "
+            f"(received {len(cleaned)} characters; expected about "
+            f"{expected}). Nothing was written. Copy only the key "
+            f"from {source} and try again."
         )
     return key
 
@@ -74,8 +96,9 @@ def _is_provider_line(line: str, canonical: str) -> bool:
     token = clean_key(stripped)
     if not _BARE_KEY_LINE.match(token):
         return False
-    # Bare keys: AIza... is Gemini, gsk_... is Groq.
-    return token.startswith("AIza") == (canonical == "GEMINI_API_KEY")
+    # Bare keys: AIza.../AQ.... is Gemini, gsk_... is Groq.
+    is_gemini = token.startswith(("AIza", "AQ."))
+    return is_gemini == (canonical == "GEMINI_API_KEY")
 
 
 def write_key(
@@ -87,7 +110,7 @@ def write_key(
     provider (canonical, alias, or bare pasted key) are removed so
     the new key is the only one that can be picked up.
     """
-    key = validate_key(raw_key)
+    key = validate_key(raw_key, canonical)
     root = project_root() if root is None else Path(root)
     env_path = root / ".env"
     kept: list[str] = []
@@ -133,12 +156,33 @@ def check_report(
         ("GEMINI_API_KEY", "Gemini"),
         ("GROQ_API_KEY", "Groq"),
     ):
+        raw = get_raw_secret(canonical, effective)
         secret = get_secret(canonical, effective)
-        if secret:
+        if raw is None:
+            lines.append(f"- {label} key: not present")
+        elif secret is not None and raw == secret:
             configured = True
             lines.append(f"- {label} key: present (length {len(secret)})")
+        elif secret is not None:
+            # Recoverable (e.g. the key pasted repeatedly): the brain
+            # can use the extracted key, but the stored value should
+            # be cleaned up by re-running setup.
+            configured = True
+            expected = _EXPECTED_LENGTH.get(canonical, 39)
+            lines.append(
+                f"- {label} key: present but looks wrong "
+                f"(length {len(raw)}, expected about {expected}); "
+                "a valid-looking key was recovered from it - re-run "
+                "python -m vyron.setup_brain to clean it up"
+            )
         else:
-            lines.append(f"- {label} key: not present")
+            expected = _EXPECTED_LENGTH.get(canonical, 39)
+            lines.append(
+                f"- {label} key: present but looks wrong "
+                f"(length {len(raw)}, expected about {expected}); "
+                "re-run python -m vyron.setup_brain and paste only "
+                "the key"
+            )
     lines.append(
         "- Brain configured: "
         + ("yes" if configured else "no - run: python -m vyron.setup_brain")

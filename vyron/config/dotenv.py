@@ -40,11 +40,27 @@ _ALIAS_TO_CANONICAL = {
     for alias in aliases
 }
 
-# Bare pasted keys: Gemini keys start with "AIza", Groq keys with "gsk_".
+# Bare pasted keys: Gemini keys start with "AIza" (or the newer "AQ."),
+# Groq keys with "gsk_".
 _BARE_KEY_PATTERNS = (
-    ("GEMINI_API_KEY", re.compile(r"^AIza[0-9A-Za-z_\-]{26,}$")),
-    ("GROQ_API_KEY", re.compile(r"^gsk_[0-9A-Za-z_\-]{20,}$")),
+    ("GEMINI_API_KEY", re.compile(r"^(?:AIza[0-9A-Za-z_\-]{20,}|AQ\.[0-9A-Za-z_\-]{10,})$")),
+    ("GROQ_API_KEY", re.compile(r"^gsk_[0-9A-Za-z]{20,}$")),
 )
+
+# Recognisable key tokens inside a larger paste. The setup helper uses
+# these to recover the one real key when a paste contains surrounding
+# text or the same key repeated several times.
+_KEY_TOKEN_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
+    "GEMINI_API_KEY": (
+        re.compile(r"AIza[0-9A-Za-z_\-]{20,}"),
+        re.compile(r"AQ\.[0-9A-Za-z_\-]{10,}"),
+    ),
+    "GROQ_API_KEY": (re.compile(r"gsk_[0-9A-Za-z]{20,}"),),
+}
+
+_KEY_CHARSET = re.compile(r"^[A-Za-z0-9._-]+$")
+_MIN_KEY_LENGTH = 20
+_MAX_KEY_LENGTH = 100
 
 _PLACEHOLDER_PREFIXES = ("your-", "paste-", "<")
 
@@ -93,6 +109,73 @@ def canonical_key(name: str) -> str:
 
 def _clean_value(value: str) -> str:
     return value.strip().strip('"').strip("'").strip()
+
+
+def clean_secret_value(value: str) -> str:
+    """Strip whitespace/quotes a paste may have carried along."""
+    return _clean_value(value)
+
+
+def _is_plausible_key(value: str) -> bool:
+    return (
+        _MIN_KEY_LENGTH <= len(value) <= _MAX_KEY_LENGTH
+        and _KEY_CHARSET.match(value) is not None
+    )
+
+
+def _repeated_unit(segment: str) -> Optional[str]:
+    """Return the unit if ``segment`` is one key pasted repeatedly.
+
+    A concatenated repeat (``KEYKEYKEY...``) is a single run of key
+    characters, so a plain token regex would swallow all of it. The
+    smallest period that regenerates the whole segment is the key.
+    """
+    for size in range(_MIN_KEY_LENGTH, _MAX_KEY_LENGTH + 1):
+        unit = segment[:size]
+        repeats = (len(segment) + size - 1) // size
+        if (unit * repeats)[: len(segment)] == segment:
+            return unit
+    return None
+
+
+def extract_key_token(canonical: str, text: str) -> Optional[str]:
+    """Extract the first recognisable key token from a larger paste."""
+    for pattern in _KEY_TOKEN_PATTERNS.get(canonical, ()):
+        for match in pattern.finditer(text):
+            token = match.group(0)
+            if len(token) <= _MAX_KEY_LENGTH:
+                if _is_plausible_key(token):
+                    return token
+                continue
+            unit = _repeated_unit(token)
+            if unit is not None and _is_plausible_key(unit):
+                return unit
+    return None
+
+
+def normalize_secret(canonical: str, value: str) -> Optional[str]:
+    """Return a usable key from a raw value, or None if it is bogus.
+
+    A clean key (20-100 chars, key charset) is returned as-is. A paste
+    containing surrounding text or the same key repeated is reduced to
+    the first recognisable token. Anything else - notably the
+    529-character blob produced by pasting repeatedly into the setup
+    prompt with no recoverable token - is rejected so it can never be
+    treated as a configured brain.
+    """
+    cleaned = clean_secret_value(value)
+    if is_placeholder(cleaned):
+        return None
+    token = extract_key_token(canonical, cleaned)
+    if token is not None and token != cleaned:
+        # Prefer the extracted token when the paste as a whole is not
+        # itself a plausible key, or when the token has a typical key
+        # length and the rest is surrounding paste debris.
+        if not _is_plausible_key(cleaned) or len(token) <= 60:
+            return token
+    if _is_plausible_key(cleaned):
+        return cleaned
+    return token
 
 
 def parse_env_text(text: str) -> dict[str, str]:
