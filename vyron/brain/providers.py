@@ -55,6 +55,11 @@ class ChatProvider(Protocol):
 # Transport seam for tests: (url, headers, payload_bytes, timeout) -> bytes
 Transport = Callable[[str, dict, bytes, float], bytes]
 
+# A real application User-Agent is required: Cloudflare in front of
+# api.groq.com blocks urllib's default "Python-urllib/3.x" agent with
+# HTTP 403 error code 1010 (Browser Integrity Check).
+USER_AGENT = "VYRON/0.3 (+https://github.com/jaiwpant-dev/Vyron)"
+
 
 def _urllib_transport(url: str, headers: dict, payload: bytes, timeout: float) -> bytes:
     request = urllib.request.Request(url, data=payload, headers=headers, method="POST")
@@ -92,6 +97,11 @@ def _extract_error_message(body: object) -> str:
 
 def _post_json(provider_name, url, headers, body, timeout, transport):
     """POST JSON, mapping transport/HTTP failures to ProviderError."""
+    headers = {
+        "User-Agent": USER_AGENT,
+        "Accept": "application/json",
+        **headers,
+    }
     try:
         return transport(url, headers, json.dumps(body).encode("utf-8"), timeout)
     except urllib.error.HTTPError as exc:

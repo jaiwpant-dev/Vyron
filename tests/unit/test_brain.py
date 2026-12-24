@@ -8,7 +8,12 @@ import unittest
 from unittest import mock
 
 from vyron.brain.planner import BrainPlanner
-from vyron.brain.providers import GeminiProvider, GroqProvider, ProviderError
+from vyron.brain.providers import (
+    USER_AGENT,
+    GeminiProvider,
+    GroqProvider,
+    ProviderError,
+)
 from vyron.config.dotenv import load_dotenv
 from vyron.config.secrets import get_secret
 from vyron.core.engine import VyronEngine
@@ -242,6 +247,8 @@ class ProviderAdapterTests(unittest.TestCase):
         # Native endpoint: x-goog-api-key only, never Bearer.
         self.assertEqual(seen["headers"]["x-goog-api-key"], "secret-key")
         self.assertNotIn("Authorization", seen["headers"])
+        self.assertEqual(seen["headers"]["User-Agent"], USER_AGENT)
+        self.assertEqual(seen["headers"]["Accept"], "application/json")
         self.assertEqual(
             seen["body"]["systemInstruction"], {"parts": [{"text": "sys"}]}
         )
@@ -278,6 +285,10 @@ class ProviderAdapterTests(unittest.TestCase):
         self.assertTrue(seen["url"].endswith("/chat/completions"))
         self.assertEqual(seen["headers"]["Authorization"], "Bearer gsk_secret")
         self.assertNotIn("x-goog-api-key", seen["headers"])
+        # Cloudflare 1010 fix: real app User-Agent, never Python-urllib.
+        self.assertEqual(seen["headers"]["User-Agent"], USER_AGENT)
+        self.assertNotIn("Python-urllib", seen["headers"]["User-Agent"])
+        self.assertEqual(seen["headers"]["Accept"], "application/json")
 
     def test_gemini_blocked_and_empty_are_bad_response(self):
         def blocked(url, headers, payload, timeout):
