@@ -24,7 +24,7 @@ from vyron.core.models import (
     VerificationStatus,
 )
 from vyron.core.planner import Planner, Refusal
-from vyron.core.verification import verify_step
+from vyron.core.verification import plain_verification_label, verify_step
 from vyron.tools.registry import RegistryError, ToolRegistry
 
 ConfirmCallback = Callable[[Task, PlanStep], bool]
@@ -266,7 +266,7 @@ class TaskRunner:
         self._emit(
             EventType.VERIFICATION_COMPLETED,
             task,
-            f"{step.description}: {step.verification.value}",
+            f"{step.description}: {plain_verification_label(step.verification)}",
             step,
         )
         if result.success:

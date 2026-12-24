@@ -9,7 +9,7 @@ The core loop is: **understand → plan → permission check → execute →
 verify → report**. VYRON is an agent that does work, not a chatbot that
 only describes work.
 
-## Current status: Alpha 0.3 (free-first LLM brain)
+## Current status: Alpha 0.4 (Execution Monitor and Response panel)
 
 Implemented and tested:
 
@@ -40,20 +40,29 @@ Implemented and tested:
   reporting when a task is stopped or aborted.
 - SQLite task history (WAL mode, migrations) with clear-history support.
   No secrets are stored.
-- PySide6 desktop UI: dashboard, floating assistant, state orb, and an
-  Execution Monitor showing plan steps, the active tool, verification
-  results, and Stop/Abort controls. The UI renders from the core event
-  stream and never blocks on tool execution. UI design is intentionally
-  minimal for now (calm dark slate, one accent colour, all styling
-  in `vyron/app/theme.py` tokens) and will be refined later on the real
-  running app; core correctness comes first.
+- PySide6 desktop UI: dashboard, floating assistant, and state orb. The
+  UI renders from the core event stream and never blocks on tool
+  execution. Design is calm dark slate with one accent colour; all
+  styling lives in `vyron/app/theme.py` tokens.
+- Response panel (Alpha 0.4): VYRON's latest reply is the primary
+  surface - a plain-language headline ("Done — checked",
+  "Done — could not confirm", "Failed", "Stopped", "Aborted") plus the
+  full reply (help text, status including the brain line, refusal
+  reasons, multi-step summaries) in readable, selectable text. Raw core
+  wording such as "verification: verified" is never shown.
+- Execution Monitor (Alpha 0.4): current request, live plan steps
+  (waiting / running / done / failed / skipped), active tool, elapsed
+  time, step progress ("Step 2 of 3"), and prominent Stop/Abort buttons
+  enabled only while a task runs. Collapsing the monitor never stops a
+  task. The Activity log is secondary and collapsed by default. The orb
+  and state label keep showing the last outcome (Done / Error / Stopped)
+  until the next task starts.
 
 Not implemented yet (planned, in order):
 
-- Alpha 0.4: multi-step workflows and file/clipboard/window tools behind
-  permission tiers.
 - Alpha 0.5: push-to-talk voice (Groq Whisper speech-to-text, Piper local
-  text-to-speech).
+  text-to-speech). File/clipboard/window tools behind permission tiers
+  follow in a later phase.
 - Alpha 0.6: local "VYRON!" wake word and authorised-speaker checks.
 - V1.0: hardening, packaging, and full acceptance testing on Windows.
 
@@ -173,9 +182,28 @@ Type any of these into the command box:
 - `notepad kholo`
 - With the brain enabled: `bhai calculator khol de aur status bhi bata`
 
-Watch the Execution Monitor: it shows the plan, the active step, and the
-verification result. Stop interrupts the current cancellable step; Abort
-cancels all remaining steps. Closing the monitor never stops a task.
+The reply appears in the Response panel at the top, in plain language.
+Below it, the Execution Monitor shows the plan steps live, the active
+tool, elapsed time, and progress. Stop interrupts the current
+cancellable step; Abort cancels all remaining steps. Collapsing the
+monitor never stops a task, and the Activity log stays collapsed unless
+you open it.
+
+### Alpha 0.4 exit test
+
+1. `git pull`, then start VYRON with Fn+F5. The window title shows
+   `VYRON 0.4.0-alpha` and the Response panel says "Ready".
+2. Type `help`: the full help text appears in the Response panel under
+   the headline "Done — checked" (not buried in a log).
+3. Type `status`: the status, including the brain line, appears in the
+   Response panel.
+4. Type `bhai calculator khol de aur status bhi bata`: the Execution
+   Monitor shows two steps ticking to done, "2 of 2 steps done", and
+   the Response panel summarises both results.
+5. Type `chrome kholo`: the Response panel headline says "Failed" with
+   an honest explanation, and the orb shows ERROR.
+6. Confirm nowhere on screen does raw wording such as
+   "verification: verified" appear.
 
 ## Project layout
 

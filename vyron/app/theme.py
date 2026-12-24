@@ -1,11 +1,9 @@
 """UI theme tokens: every colour, spacing, and radius value lives here.
 
-Alpha 0.2 UI is intentionally minimal: calm dark slate, one accent
-colour, no decorative gradients. Visual design will be refined later on
-the real running app; applying a future template must be a tokens-only
-change in this module - widgets read from ``THEME`` and never hard-code
-colours or spacing. Layout structure (dashboard + floating assistant +
-orb + Execution Monitor) stays unchanged.
+Calm dark slate, one accent colour, no decorative gradients. Alpha 0.4
+adds Response panel / Execution Monitor styling through the same token
+system: widgets read from ``THEME`` (or object-name rules below) and
+never hard-code colours or spacing.
 """
 
 from __future__ import annotations
@@ -45,6 +43,15 @@ class Theme:
             SessionState.STOPPED: "#f87171",
         }
     )
+    # Orb outcome colours after a task finishes (Alpha 0.4): the orb and
+    # state label keep showing Done / Error / Stopped until the next task.
+    orb_outcome_colours: dict[str, str] = field(
+        default_factory=lambda: {
+            "done": "#34d399",
+            "error": "#f87171",
+            "stopped": "#f59e0b",
+        }
+    )
     orb_text: str = "#0b1220"
 
     # Spacing and shape (pixels)
@@ -57,16 +64,22 @@ class Theme:
     orb_size: int = 96
     orb_size_compact: int = 64
 
+    # Type scale (points)
+    font_body_pt: int = 11
+    font_headline_pt: int = 15
+    font_section_pt: int = 9
+
     def stylesheet(self) -> str:
         """Application stylesheet built purely from tokens."""
         return f"""
         QMainWindow, QWidget {{ background: {self.background}; color: {self.text}; }}
-        QLineEdit, QListWidget {{
+        QLineEdit, QListWidget, QPlainTextEdit {{
             background: {self.surface};
             color: {self.text};
             border: 1px solid {self.border};
             border-radius: {self.radius_sm}px;
             padding: {self.spacing_xs}px {self.spacing_sm}px;
+            font-size: {self.font_body_pt}pt;
         }}
         QPushButton {{
             background: {self.surface_muted};
@@ -78,6 +91,53 @@ class Theme:
         QPushButton:hover {{ border-color: {self.accent}; }}
         QPushButton:disabled {{ color: {self.text_muted}; }}
         QLabel {{ color: {self.text}; }}
+        #sectionTitle {{
+            color: {self.text_muted};
+            font-size: {self.font_section_pt}pt;
+            font-weight: bold;
+            letter-spacing: 1px;
+        }}
+        #responsePanel {{
+            background: {self.surface};
+            border: 1px solid {self.border};
+            border-radius: {self.radius_md}px;
+            padding: {self.spacing_md}px;
+        }}
+        #responsePanel QLabel {{ background: transparent; }}
+        #responseHeadline {{
+            font-size: {self.font_headline_pt}pt;
+            font-weight: bold;
+        }}
+        #responseBody {{
+            background: transparent;
+            border: none;
+            padding: 0;
+        }}
+        #monitorRequest {{ font-size: {self.font_body_pt}pt; font-weight: bold; }}
+        #monitorMeta {{ color: {self.text_muted}; }}
+        #monitorResult {{ font-weight: bold; }}
+        #stateLabel {{ font-size: {self.font_body_pt}pt; font-weight: bold; }}
+        #stopButton {{
+            border: 1px solid {self.warning};
+            padding: {self.spacing_sm}px {self.spacing_lg}px;
+            font-weight: bold;
+        }}
+        #abortButton {{
+            border: 1px solid {self.danger};
+            padding: {self.spacing_sm}px {self.spacing_lg}px;
+            font-weight: bold;
+        }}
+        #stopButton:disabled, #abortButton:disabled {{
+            border-color: {self.border};
+            color: {self.text_muted};
+        }}
+        #collapseToggle {{
+            background: transparent;
+            border: none;
+            color: {self.text_muted};
+            padding: {self.spacing_xs}px;
+        }}
+        #activityLog {{ color: {self.text_muted}; font-size: 10pt; }}
         """
 
 

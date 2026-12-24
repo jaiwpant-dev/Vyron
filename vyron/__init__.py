@@ -1,8 +1,8 @@
 """VYRON - a personal desktop-automation agent for Windows.
 
-Alpha 0.3: free-first LLM brain (Gemini primary, Groq fallback) behind
-the deterministic router. Voice and wake word arrive in later phases.
+Alpha 0.4: Execution Monitor and Response panel - plain-language
+replies and live plan progress. Voice and wake word arrive later.
 """
 
-__version__ = "0.3.0-alpha"
+__version__ = "0.4.0-alpha"
 __all__ = ["__version__"]
