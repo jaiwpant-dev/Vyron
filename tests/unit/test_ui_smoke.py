@@ -39,13 +39,13 @@ class FakeBrainProvider:
     model = "fake-model"
 
     def complete(self, system_prompt, user_prompt):
-        if "chrome" in user_prompt.lower():
+        if "spotify" in user_prompt.lower():
             return json.dumps(
                 {
                     "steps": [],
                     "reply": "",
-                    "refusal": "I cannot open Chrome yet. I can open "
-                    "Calculator and Notepad.",
+                    "refusal": "I cannot open Spotify yet. I can open "
+                    "Calculator, Chrome and other listed apps.",
                 }
             )
         return json.dumps(
@@ -151,9 +151,9 @@ class UiSmokeTests(unittest.TestCase):
         self._assert_no_raw_wording()
 
     def test_refusal_reason_in_response_panel(self):
-        self._submit_and_wait("chrome kholo")
+        self._submit_and_wait("spotify kholo")
         self.assertEqual(self.window.response.headline_text, "Failed")
-        self.assertIn("cannot open Chrome", self.window.response.body_text)
+        self.assertIn("cannot open Spotify", self.window.response.body_text)
         self.assertEqual(self.window.orb.display_text, "ERROR")
         self._assert_no_raw_wording()
 

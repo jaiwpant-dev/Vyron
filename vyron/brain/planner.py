@@ -35,8 +35,8 @@ _NOT_CONFIGURED = (
     "requests. Run '.venv\\Scripts\\python.exe -m vyron.setup_brain' "
     "in the project folder and paste a free Gemini API key to enable "
     "them. Built-in "
-    "commands still work: 'help', 'status', 'open calculator', "
-    "'notepad kholo'."
+    "commands still work: 'help', 'status', 'chrome kholo', "
+    "'downloads kholo', 'battery kitni hai'."
 )
 
 _KIND_MESSAGES = {
@@ -82,8 +82,9 @@ def _system_prompt(registry: ToolRegistry) -> str:
         "- Only the tools listed above exist. Never invent tools, "
         "applications, file paths, or shell commands.\n"
         "- If the request needs a capability that is not listed (for "
-        "example opening a browser or another unlisted app, typing, "
-        "searching the web, or answering general questions), return "
+        "example an unlisted app or folder, typing, deleting or "
+        "closing anything, shutting down, changing settings, "
+        "searching the web, or general chat/questions), return "
         'empty steps and a short honest "refusal" explaining what '
         "VYRON can currently do instead.\n"
         "- If the request is ambiguous, return empty steps and ask one "

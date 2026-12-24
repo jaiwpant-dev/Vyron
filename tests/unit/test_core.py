@@ -69,7 +69,7 @@ class TestRouter(unittest.TestCase):
         self.assertFalse(route("   ").matched)
 
     def test_unlisted_app_refused(self):
-        self.assertFalse(route("open chrome").matched)
+        self.assertFalse(route("open spotify").matched)
 
     def test_help_variants(self):
         for text in ["help me", "madad", "madad karo", "commands", "menu",
@@ -114,7 +114,7 @@ class TestRouter(unittest.TestCase):
                      "help calculator"]:
             result = route(text)
             self.assertFalse(result.matched, text)
-            self.assertIn("calculator kholo", result.refusal)
+            self.assertIn("chrome kholo", result.refusal)
 
 
 class TestRegistry(unittest.TestCase):

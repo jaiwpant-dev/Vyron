@@ -9,7 +9,7 @@ The core loop is: **understand → plan → permission check → execute →
 verify → report**. VYRON is an agent that does work, not a chatbot that
 only describes work.
 
-## Current status: Alpha 0.4 (Execution Monitor and Response panel)
+## Current status: Alpha 0.5 (more apps, folders and system info)
 
 Implemented and tested:
 
@@ -19,9 +19,11 @@ Implemented and tested:
 - Allowlisted tool registry with typed argument validation. A capability
   exists only if a tool is registered; unregistered tools are denied.
 - Deterministic command router (no API call, works offline):
-  `help`, `status`, `open calculator`, `open notepad`, including
-  natural Hinglish phrasing such as `vyron, calculator open karo bhai`.
-  Known commands are always handled locally and never call the cloud.
+  `help`, `status`, app/folder opening and system information,
+  including natural Hinglish phrasing such as
+  `vyron, calculator open karo bhai`, `chrome kholo`,
+  `downloads kholo` and `battery kitni hai`. Known commands are
+  always handled locally and never call the cloud.
 - Free-first LLM brain for free-form requests (Alpha 0.3): anything the
   router does not recognise goes to Gemini's free tier (primary, via
   Google's native `generateContent` endpoint, so both legacy AIza
@@ -32,9 +34,19 @@ Implemented and tested:
   and execute nothing. Only the command text and tool schemas are sent
   to the provider - never file contents or personal data. With no API
   key configured, VYRON runs on built-in commands and says so.
-- Safe application launcher: only allowlisted application IDs
-  (Calculator, Notepad) can be opened, through a fixed Windows adapter.
-  User text never supplies a raw path or shell command.
+- Safe application launcher (Alpha 0.5): only allowlisted application
+  IDs can be opened - Calculator, Notepad, Chrome, Edge, VS Code,
+  File Explorer, Settings, Paint and Task Manager (`browser kholo`
+  opens Chrome). Launch targets are fixed in code (known executable
+  names and install paths); user or model text never supplies a raw
+  path or shell command, and a missing app fails honestly.
+- Folder tool (Alpha 0.5): opens allowlisted user folders -
+  Downloads, Documents, Desktop, Pictures, Music, Videos and Home -
+  in File Explorer, resolved from the user profile in code.
+- System information tool (Alpha 0.5, read-only): current time and
+  date, battery level/charging state, OS, CPU, RAM and disk summary,
+  using only the Python standard library. Anything that cannot be
+  read is reported as such, never guessed.
 - Task runner with a visible queue (one active task at a time), per-step
   events, timeouts, post-action verification, and partial-effect
   reporting when a task is stopped or aborted.
@@ -60,10 +72,10 @@ Implemented and tested:
 
 Not implemented yet (planned, in order):
 
-- Alpha 0.5: push-to-talk voice (Groq Whisper speech-to-text, Piper local
+- Alpha 0.6: push-to-talk voice (Groq Whisper speech-to-text, Piper local
   text-to-speech). File/clipboard/window tools behind permission tiers
   follow in a later phase.
-- Alpha 0.6: local "VYRON!" wake word and authorised-speaker checks.
+- Alpha 0.7: local "VYRON!" wake word and authorised-speaker checks.
 - V1.0: hardening, packaging, and full acceptance testing on Windows.
 
 VYRON is **free-first**: no paid API is required. Known commands are
@@ -178,9 +190,13 @@ Type any of these into the command box:
 
 - `help`
 - `status`
-- `open calculator`
-- `notepad kholo`
-- With the brain enabled: `bhai calculator khol de aur status bhi bata`
+- `chrome kholo` (or `browser kholo`)
+- `vscode kholo`
+- `downloads kholo`
+- `battery kitni hai`
+- `time kya hai`
+- With the brain enabled: `bhai calculator khol de aur status bhi bata`,
+  or `downloads khol ke battery bhi bata`
 
 The reply appears in the Response panel at the top, in plain language.
 Below it, the Execution Monitor shows the plan steps live, the active
@@ -189,21 +205,22 @@ cancellable step; Abort cancels all remaining steps. Collapsing the
 monitor never stops a task, and the Activity log stays collapsed unless
 you open it.
 
-### Alpha 0.4 exit test
+### Alpha 0.5 exit test
 
 1. `git pull`, then start VYRON with Fn+F5. The window title shows
-   `VYRON 0.4.0-alpha` and the Response panel says "Ready".
-2. Type `help`: the full help text appears in the Response panel under
-   the headline "Done — checked" (not buried in a log).
-3. Type `status`: the status, including the brain line, appears in the
-   Response panel.
-4. Type `bhai calculator khol de aur status bhi bata`: the Execution
-   Monitor shows two steps ticking to done, "2 of 2 steps done", and
-   the Response panel summarises both results.
-5. Type `chrome kholo`: the Response panel headline says "Failed" with
-   an honest explanation, and the orb shows ERROR.
-6. Confirm nowhere on screen does raw wording such as
-   "verification: verified" appear.
+   `VYRON 0.5.0-alpha`.
+2. Type `chrome kholo`: Chrome opens; the Response panel says
+   "Done" with the started-app line.
+3. Type `vscode kholo` and `settings kholo`: each app opens (or VYRON
+   honestly reports it is not installed).
+4. Type `downloads kholo` and `mera documents folder`: the folders
+   open in File Explorer.
+5. Type `battery kitni hai` and `time kya hai`: the Response panel
+   shows the battery level/charging state and the current time.
+6. Type `system info`: time, battery, OS, CPU, RAM and disk summary
+   appear in the Response panel.
+7. Type `spotify kholo`: VYRON declines honestly - it is not on the
+   allowlist yet.
 
 ## Project layout
 
@@ -214,7 +231,7 @@ vyron/
   core/              Framework-agnostic core (no Qt imports)
   brain/             Free-first LLM planner (Gemini/Groq adapters)
   tools/             Allowlisted tools and the tool registry
-  voice/             Voice interfaces (implementations in Alpha 0.5/0.6)
+  voice/             Voice interfaces (implementations in Alpha 0.6/0.7)
   storage/           SQLite history and preferences
   config/            Typed settings and secret loading
 tests/

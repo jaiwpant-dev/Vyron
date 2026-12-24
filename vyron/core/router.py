@@ -4,19 +4,22 @@ Known commands are handled locally: fast, offline, predictable, and free.
 The router understands natural English and Hinglish phrasing for the
 supported commands, including wake/filler words ("vyron", "bhai",
 "please", "zara", ...). Anything it cannot resolve unambiguously is
-refused honestly; in Alpha 0.3 an LLM planner will handle free-form
-phrasing behind the same plan contract.
+refused honestly; the brain planner handles free-form phrasing behind
+the same plan contract.
 
 Supported phrasing (after filler words are stripped):
-- Help:   "help", "help me", "madad", "madad karo", "commands", "menu",
-          "what can you do", "kya kar sakte ho"
-- Status: "status", "system status", "status batao", "stithi",
-          "kya haal hai"
-- Open:   a bare app name ("calculator", "calc", "notepad") or an app
-          name with an open verb ("open the calculator please",
-          "vyron calculator kholo", "calculator open karo bhai",
-          "notepad chalao na", "calc khol do")
-Only allowlisted app IDs (calculator, notepad) can ever be opened.
+- Help:   "help", "madad", "commands", "menu", "what can you do",
+          "kya kar sakte ho"
+- Status: "status", "status batao", "stithi", "kya haal hai"
+- Open app: a bare app name or app name with an open verb, for the
+          allowlisted apps (calculator, notepad, chrome, edge, vscode,
+          explorer, settings, paint, task manager). "browser" opens
+          Chrome (the primary browser).
+- Open folder: downloads / documents / desktop / pictures / music /
+          videos / home, e.g. "downloads kholo", "mera documents folder".
+- System info: "time kya hai", "kitne baje hain", "battery kitni hai",
+          "system info", "date kya hai".
+Only allowlisted app/folder IDs can ever be opened.
 """
 
 from __future__ import annotations
@@ -25,12 +28,59 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
-# Supported applications and the words users may use for them.
-_APP_ALIASES = {
-    "calculator": "calculator",
-    "calc": "calculator",
-    "notepad": "notepad",
-}
+# Spoken phrase -> (tool_name, argument_name, argument_value, description)
+_TARGET_PHRASES: dict[tuple[str, ...], tuple[str, str, str, str]] = {}
+
+
+def _app(phrase: str, app_id: str, display: str) -> None:
+    _TARGET_PHRASES[tuple(phrase.split())] = (
+        "open_app",
+        "app_id",
+        app_id,
+        f"Open {display}",
+    )
+
+
+def _folder(phrase: str, folder_id: str, display: str) -> None:
+    _TARGET_PHRASES[tuple(phrase.split())] = (
+        "open_folder",
+        "folder_id",
+        folder_id,
+        f"Open {display} folder",
+    )
+
+
+_app("calculator", "calculator", "Calculator")
+_app("calc", "calculator", "Calculator")
+_app("notepad", "notepad", "Notepad")
+_app("chrome", "chrome", "Google Chrome")
+_app("google chrome", "chrome", "Google Chrome")
+_app("browser", "chrome", "Google Chrome")
+_app("edge", "edge", "Microsoft Edge")
+_app("microsoft edge", "edge", "Microsoft Edge")
+_app("vscode", "vscode", "Visual Studio Code")
+_app("vs code", "vscode", "Visual Studio Code")
+_app("visual studio code", "vscode", "Visual Studio Code")
+_app("code editor", "vscode", "Visual Studio Code")
+_app("explorer", "explorer", "File Explorer")
+_app("file explorer", "explorer", "File Explorer")
+_app("computer", "explorer", "File Explorer")  # "my computer" ("my" is filler)
+_app("settings", "settings", "Settings")
+_app("paint", "paint", "Paint")
+_app("ms paint", "paint", "Paint")
+_app("task manager", "task_manager", "Task Manager")
+
+_folder("downloads", "downloads", "Downloads")
+_folder("download", "downloads", "Downloads")
+_folder("documents", "documents", "Documents")
+_folder("document", "documents", "Documents")
+_folder("desktop", "desktop", "Desktop")
+_folder("pictures", "pictures", "Pictures")
+_folder("photos", "pictures", "Pictures")
+_folder("music", "music", "Music")
+_folder("songs", "music", "Music")
+_folder("videos", "videos", "Videos")
+_folder("home", "home", "Home")
 
 _OPEN_VERBS = {"open", "launch", "start", "run", "kholo", "khol", "chalao", "chala"}
 
@@ -41,16 +91,15 @@ _FILLER = {
     "please", "the", "a", "an", "app", "application",
     "karo", "kar", "do", "de",
     "vyron", "hey", "bhai", "yaar", "zara", "jara", "na", "toh", "to",
-    "me", "mujhe",
+    "me", "mujhe", "mera", "meri", "my", "folder",
 }
 
 _HINGLISH_MARKERS = {
     "kholo", "khol", "chalao", "chala", "madad", "stithi", "batao",
     "kya", "haal", "sakte", "bhai", "yaar", "zara", "jara", "mujhe",
+    "kitni", "kitna", "baje", "samay", "mera", "meri",
 }
 
-# Phrases are matched after filler removal, so "madad karo" -> ["madad"]
-# and "kya kar sakte ho" -> ["kya", "sakte", "ho"].
 _HELP_PHRASES = {
     ("help",),
     ("madad",),
@@ -71,12 +120,42 @@ _STATUS_PHRASES = {
     ("haal", "batao"),
 }
 
+# Spoken phrase -> system_info topic. Matched after filler removal, so
+# "battery kitni hai batao" keeps "batao" and is listed explicitly.
+_SYSTEM_INFO_PHRASES: dict[tuple[str, ...], str] = {
+    ("time",): "time",
+    ("time", "kya", "hai"): "time",
+    ("time", "batao"): "time",
+    ("abhi", "time"): "time",
+    ("kitne", "baje", "hain"): "time",
+    ("kitne", "baje"): "time",
+    ("samay",): "time",
+    ("samay", "batao"): "time",
+    ("samay", "kya", "hai"): "time",
+    ("what", "time", "is", "it"): "time",
+    ("date",): "time",
+    ("date", "kya", "hai"): "time",
+    ("aaj", "ki", "date"): "time",
+    ("aaj", "date", "kya", "hai"): "time",
+    ("battery",): "battery",
+    ("battery", "kitni", "hai"): "battery",
+    ("battery", "kitni"): "battery",
+    ("battery", "batao"): "battery",
+    ("battery", "percentage"): "battery",
+    ("charge", "kitna", "hai"): "battery",
+    ("system", "info"): "all",
+    ("system", "information"): "all",
+    ("system", "details"): "all",
+    ("pc", "info"): "all",
+    ("laptop", "info"): "all",
+}
+
 _REFUSAL = (
     "I cannot do that yet. In this version I understand: 'help' "
-    "(or 'madad' / 'what can you do'), 'status' (or 'status batao'), "
-    "'open calculator' and 'open notepad'. Hinglish works too, for "
-    "example 'calculator kholo' or 'notepad chalao', and a bare app "
-    "name such as 'calculator' opens it directly."
+    "(or 'madad'), 'status' (or 'status batao'), opening apps such as "
+    "'chrome kholo', 'calculator' or 'vscode kholo', opening folders "
+    "such as 'downloads kholo' or 'mera documents folder', and system "
+    "information such as 'time kya hai' or 'battery kitni hai'."
 )
 
 
@@ -125,19 +204,30 @@ def route(text: str) -> RouteResult:
             description="Report VYRON status",
             language=language,
         )
-
-    # Bare app name, or app name with an open verb; nothing else may remain,
-    # so ambiguous requests (two apps, or app + unrelated content) refuse.
-    apps = [_APP_ALIASES[w] for w in content if w in _APP_ALIASES]
-    rest = [w for w in content if w not in _OPEN_VERBS and w not in _APP_ALIASES]
-    if len(apps) == 1 and not rest:
-        app_id = apps[0]
+    if content in _SYSTEM_INFO_PHRASES:
+        topic = _SYSTEM_INFO_PHRASES[content]
         return RouteResult(
             matched=True,
-            intent="open_app",
-            tool_name="open_app",
-            arguments={"app_id": app_id},
-            description=f"Open {app_id}",
+            intent="system_info",
+            tool_name="system_info",
+            arguments={"topic": topic},
+            description="Report system information",
+            language=language,
+        )
+
+    # Bare target name, or target name with an open verb; nothing else may
+    # remain, so ambiguous requests (two targets, or target + unrelated
+    # content) refuse instead of guessing.
+    rest = tuple(w for w in content if w not in _OPEN_VERBS)
+    target = _TARGET_PHRASES.get(rest)
+    if target is not None:
+        tool_name, arg_name, value, description = target
+        return RouteResult(
+            matched=True,
+            intent=tool_name,
+            tool_name=tool_name,
+            arguments={arg_name: value},
+            description=description,
             language=language,
         )
 

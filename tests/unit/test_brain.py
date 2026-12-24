@@ -123,14 +123,14 @@ class BrainPlannerTests(unittest.TestCase):
         provider = FakeProvider(
             "Gemini",
             reply=plan_json(
-                [], refusal="I cannot open Chrome yet. I can open "
-                            "Calculator or Notepad."
+                [], refusal="I cannot open Spotify yet. I can open "
+                            "Calculator, Chrome and other listed apps."
             ),
         )
         engine = self.make_engine([provider])
-        task = engine.wait_for_task(engine.submit("chrome kholo").id)
+        task = engine.wait_for_task(engine.submit("spotify kholo").id)
         self.assertEqual(task.status, TaskStatus.FAILED)
-        self.assertIn("cannot open Chrome", task.result_summary)
+        self.assertIn("cannot open Spotify", task.result_summary)
         self.assertEqual(self.adapter.launched, [])
 
     def test_invalid_tool_executes_nothing(self):
@@ -147,7 +147,7 @@ class BrainPlannerTests(unittest.TestCase):
         self.assertEqual(self.adapter.launched, [])
 
     def test_invalid_arguments_execute_nothing(self):
-        for arguments in ({"app_id": "chrome"}, {"app_id": 42}, {}, {"x": 1}):
+        for arguments in ({"app_id": "spotify"}, {"app_id": 42}, {}, {"x": 1}):
             provider = FakeProvider(
                 "Gemini",
                 reply=plan_json([
@@ -167,7 +167,7 @@ class BrainPlannerTests(unittest.TestCase):
         self.assertIn("brain is not configured", task.result_summary)
         task = engine.wait_for_task(engine.submit("help").id)
         self.assertEqual(task.status, TaskStatus.COMPLETED)
-        self.assertIn("notepad chalao", task.result_summary)
+        self.assertIn("chrome kholo", task.result_summary)
 
     def test_primary_quota_falls_back_to_secondary(self):
         primary = FakeProvider(

@@ -1,4 +1,4 @@
-"""Built-in read-only tools: help and status."""
+"""Built-in tools: help, status, open_app, open_folder, system_info."""
 
 from __future__ import annotations
 
@@ -6,31 +6,41 @@ from typing import Any, Callable, Mapping, Optional
 
 from vyron.core.cancellation import CancellationToken
 from vyron.core.models import RiskTier, ToolResult, ToolSpec, VerificationStatus
-from vyron.tools.app_launcher import AppLauncherAdapter, OpenAppTool
+from vyron.tools.app_launcher import (
+    AppLauncherAdapter,
+    FolderOpenerAdapter,
+    OpenAppTool,
+    OpenFolderTool,
+)
+from vyron.tools.system_info import SystemInfoTool
 from vyron.tools.registry import ToolRegistry
 
 HELP_TEXT = (
     "I can currently: show this help ('help', 'madad' or 'what can you "
-    "do'), report status ('status' or 'status batao'), open Calculator "
-    "('open calculator', 'calculator kholo', or just 'calculator'), and "
-    "open Notepad ('open notepad', 'notepad chalao', or just 'notepad'). "
-    "Natural phrasing works too, for example 'vyron, calculator open "
-    "karo bhai'."
+    "do'); report status ('status' or 'status batao'); open apps - "
+    "Calculator, Notepad, Chrome, Edge, VS Code, File Explorer, "
+    "Settings, Paint and Task Manager (for example 'chrome kholo', "
+    "'vscode kholo', 'calculator', or 'browser kholo' for Chrome); "
+    "open folders - Downloads, Documents, Desktop, Pictures, Music, "
+    "Videos and Home (for example 'downloads kholo' or 'mera "
+    "documents folder'); and report system information ('time kya "
+    "hai', 'battery kitni hai', 'system info'). Natural phrasing "
+    "works too, for example 'vyron, calculator open karo bhai'."
 )
 
 HELP_TEXT_WITH_BRAIN = HELP_TEXT + (
     " The brain is configured, so free-form requests also work, for "
-    "example 'bhai calculator khol de aur status bhi bata' or 'mujhe "
-    "kuch likhna hai'. I can only use my registered tools; anything "
-    "else I will decline honestly."
+    "example 'bhai calculator khol de aur status bhi bata', 'mujhe "
+    "kuch likhna hai', or 'downloads khol ke battery bhi bata'. I can "
+    "only use my registered tools; anything else I will decline "
+    "honestly."
 )
 
 HELP_TEXT_NO_BRAIN = HELP_TEXT + (
-    " Free-form requests need the brain: add a free Gemini API key to "
-    "the .env file (see the README) to enable them. Voice arrives in a "
-    "later version."
+    " Free-form requests need the brain: add a free Gemini or Groq "
+    "API key with the setup helper (see the README) to enable them. "
+    "Voice arrives in a later version."
 )
-
 
 
 
@@ -60,8 +70,12 @@ def build_default_registry(
     status_provider: Optional[Callable[[], str]] = None,
     app_adapter: Optional[AppLauncherAdapter] = None,
     help_provider: Optional[Callable[[], str]] = None,
+    folder_adapter: Optional[FolderOpenerAdapter] = None,
+    system_info_provider: Optional[Callable[[str], str]] = None,
 ) -> ToolRegistry:
-    """Registry with the Alpha 0.3 tool set (help, status, open_app).
+    """Registry with the Alpha 0.5 tool set.
+
+    help, status, open_app, open_folder, system_info.
 
     ``status_provider`` is wired after engine creation (the engine needs
     the registry first); until then status reports a basic line.
@@ -89,4 +103,8 @@ def build_default_registry(
     registry.register(status_spec(), _status_tool)
     open_app = OpenAppTool(app_adapter)
     registry.register(open_app.spec, open_app)
+    open_folder = OpenFolderTool(folder_adapter)
+    registry.register(open_folder.spec, open_folder)
+    system_info = SystemInfoTool(system_info_provider)
+    registry.register(system_info.spec, system_info)
     return registry

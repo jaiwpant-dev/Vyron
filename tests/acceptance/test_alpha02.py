@@ -45,7 +45,7 @@ class TestAlpha02Acceptance(unittest.TestCase):
         done = self.run_command(engine, "help")
         engine.shutdown()
         self.assertEqual(done.status, TaskStatus.COMPLETED)
-        self.assertIn("open calculator", done.result_summary)
+        self.assertIn("chrome kholo", done.result_summary)
 
     def test_status(self):
         engine = make_engine()
