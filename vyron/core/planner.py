@@ -68,7 +68,7 @@ class DeterministicPlanner:
             tool_name=routed.tool_name,
             arguments=arguments,
             risk_tier=spec.risk_tier,
-            requires_confirmation=permissions.requires_confirmation(decision),
+            requires_confirmation=permissions.step_requires_confirmation(spec),
             cancellable=spec.cancellable,
         )
         return Plan(intent=routed.intent, language=routed.language, steps=[step])

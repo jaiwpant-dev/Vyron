@@ -238,6 +238,15 @@ class ToolSpec:
     timeout_seconds: float = 30.0
     idempotent: bool = False
     verify: Optional[Callable[[Mapping[str, Any], "ToolResult"], VerificationStatus]] = None
+    # Confirmation gate (Alpha 0.7). A tool declares that it needs the
+    # user's explicit approval and how to summarise the exact action.
+    # confirmation_mode "before": the runner asks before the step runs.
+    # "during": the tool asks itself at the consequential moment (for
+    # example after filling a form, before submitting it), through the
+    # shared ConfirmationBroker; the runner must not also ask first.
+    requires_confirmation: bool = False
+    confirmation_mode: str = "before"
+    confirmation_summary: Optional[Callable[[Mapping[str, Any]], str]] = None
 
 
 @dataclass

@@ -17,15 +17,18 @@ class TaskRepository:
     def save_task(self, task: Task) -> None:
         """Insert or update a task and its plan steps.
 
-        Page text from read_current_page is never persisted: it is
-        shown in the Response panel only and stays out of history.
+        Local-only content (page text from read_current_page, draft
+        text from type_into_page) is never persisted: it is shown in
+        the Response panel only and stays out of history, including
+        step arguments.
         """
-        reads_page = any(
-            step.tool_name == "read_current_page" for step in task.plan_steps
+        local_only = any(
+            step.tool_name in ("read_current_page", "type_into_page")
+            for step in task.plan_steps
         )
         stored_summary = (
-            "Read the current page (content not stored)."
-            if reads_page
+            "Completed a local-only browser action (content not stored)."
+            if local_only
             else task.result_summary
         )
         with self._db.lock:
@@ -46,7 +49,12 @@ class TaskRepository:
                 """,
                 (
                     task.id,
-                    task.original_request,
+                    "type_into_page command (text not stored)"
+                    if any(
+                        s.tool_name == "type_into_page"
+                        for s in task.plan_steps
+                    )
+                    else task.original_request,
                     task.interpreted_intent,
                     task.language,
                     task.status.value,
@@ -72,13 +80,19 @@ class TaskRepository:
                         position,
                         step.description,
                         step.tool_name,
-                        json.dumps(step.arguments, default=str),
+                        json.dumps(
+                            {}
+                            if step.tool_name == "type_into_page"
+                            else step.arguments,
+                            default=str,
+                        ),
                         step.status.value,
                         int(step.risk_tier),
                         int(step.requires_confirmation),
                         int(step.cancellable),
-                        "Read the current page (content not stored)."
-                        if step.tool_name == "read_current_page"
+                        "Local-only content not stored."
+                        if step.tool_name
+                        in ("read_current_page", "type_into_page")
                         else step.output_summary,
                         step.error,
                         step.verification.value,

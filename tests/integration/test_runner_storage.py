@@ -215,7 +215,9 @@ class TestRunner(unittest.TestCase):
         done = engine.wait_for_task(task.id, timeout=5)
         engine.shutdown()
         self.assertEqual(ran, [])
-        self.assertEqual(done.status, TaskStatus.FAILED)
+        # Alpha 0.7: cancelling at the gate is a clean stop, not a failure.
+        self.assertEqual(done.status, TaskStatus.STOPPED)
+        self.assertEqual(done.plan_steps[0].status, StepStatus.SKIPPED)
 
     def test_one_active_task_queue(self):
         gate = threading.Event()

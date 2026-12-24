@@ -9,7 +9,7 @@ The core loop is: **understand → plan → permission check → execute →
 verify → report**. VYRON is an agent that does work, not a chatbot that
 only describes work.
 
-## Current status: Alpha 0.6 (browser operation)
+## Current status: Alpha 0.7 (confirmation-gated inside actions)
 
 Implemented and tested:
 
@@ -64,11 +64,27 @@ Implemented and tested:
   reads the title and visible text of the page open in VYRON's
   browser into the Response panel. Page text stays on this computer:
   it is never sent to the brain and is not written to task history.
-  There are deliberately no create, submit, send, login or password
-  actions yet; those arrive later behind explicit confirmation, and
   VYRON never fills in credentials - if a site asks for a login, you
   log in yourself once in the visible window. Plain `search karo`
   still only lists results, exactly as before.
+- Confirmation-gated inside actions (Alpha 0.7): consequential
+  actions pause in a waiting-for-confirmation state and show the
+  exact action in a confirmation panel with Confirm/Cancel buttons.
+  Cancel, Stop/Abort, or no answer within 120 seconds cancels safely
+  and nothing is executed. The first such action is GitHub
+  repository creation: `github par my-project naam ki private
+  repository banao` (or `create a public repo named my-project`)
+  fills GitHub's new-repository form in the controlled browser -
+  name, visibility, optional description - checks name availability,
+  and only submits after you press Confirm in VYRON; the created
+  repository URL is verified and reported. If GitHub asks for a
+  login, you log in yourself in the VYRON browser window once (the
+  profile remembers it) and ask again; VYRON never enters
+  credentials. `page mein likho hello` types a draft into the
+  focused text box in VYRON's browser without pressing Enter or
+  sending anything, and refuses password fields. Sending messages,
+  deleting, changing settings and login/password entry are still
+  unavailable.
 - System information tool (Alpha 0.5, read-only): current time and
   date, battery level/charging state, OS, CPU, RAM and disk summary,
   using only the Python standard library. Anything that cannot be
@@ -98,9 +114,7 @@ Implemented and tested:
 
 Not implemented yet (planned, in order):
 
-- Next: confirmation-gated browser actions (creating, sending,
-  submitting) only after explicit user confirmation.
-- Then: push-to-talk voice (Groq Whisper speech-to-text, Piper local
+- Next: push-to-talk voice (Groq Whisper speech-to-text, Piper local
   text-to-speech), followed by the local "VYRON!" wake word and
   authorised-speaker checks. File/clipboard/window tools behind
   permission tiers follow in a later phase.
@@ -225,6 +239,8 @@ Type any of these into the command box:
 - `time kya hai`
 - `arijit singh song play karo`
 - `page par kya hai`
+- `github par my-project naam ki private repository banao`
+- `page mein likho hello bhai`
 - With the brain enabled: `bhai calculator khol de aur status bhi bata`,
   or `downloads khol ke battery bhi bata`
 
@@ -285,12 +301,38 @@ pip install -r requirements.txt
    result opens in the same browser window.
 5. Type `youtube par lofi music search karo`: results are listed but
    nothing plays (plain search behaviour is unchanged).
-6. Type `github par ek repository banao`: VYRON declines honestly -
-   creating things needs a later confirmation phase.
+6. Type `github par ek repository banao`: VYRON asks for the
+   repository name (creation itself arrives in Alpha 0.7).
 
 If Playwright is not installed yet, step 2 fails honestly with the
 exact `pip install -r requirements.txt` instruction instead of
 pretending to play.
+
+### Alpha 0.7 exit test
+
+No new install step (Playwright from Alpha 0.6 is still the only
+extra). `git pull`, then start VYRON with Fn+F5; the window title
+shows `VYRON 0.7.0-alpha`.
+
+1. Type `github par my-first-repo naam ki private repository banao`
+   (use any name you like).
+2. First time only: GitHub will probably ask for a login in the
+   VYRON browser window. VYRON will say so honestly and create
+   nothing. Log in yourself in that window, then type the same
+   command again. The login is remembered afterwards.
+3. VYRON fills the form (name + Private) and a **Confirmation
+   required** panel appears in the VYRON window: "Create private
+   GitHub repository 'my-first-repo'?" with Confirm/Cancel buttons.
+   Nothing is created yet.
+4. Press **Cancel** once to prove the gate: VYRON reports the
+   repository was NOT created, and the filled form stays open.
+5. Ask again and press **Confirm**: the repository is created and
+   the Response panel shows its GitHub URL.
+6. Click into any text box in VYRON's browser (for example the
+   GitHub search box), then type `page mein likho hello bhai` in
+   VYRON: the text appears as a draft; nothing is sent.
+7. Type `github par ek repository banao` (no name): VYRON asks for
+   the name instead of inventing one.
 
 ## Project layout
 

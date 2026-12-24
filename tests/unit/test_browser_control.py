@@ -444,7 +444,12 @@ class ToolAndRegistryTest(unittest.TestCase):
             <= names
         )
         for spec in registry.list_specs():
-            self.assertLessEqual(int(spec.risk_tier), 1, spec.name)
+            if spec.name == "create_github_repo":
+                # Alpha 0.7: consequential, but confirmation-gated.
+                self.assertEqual(int(spec.risk_tier), 2)
+                self.assertTrue(spec.requires_confirmation)
+            else:
+                self.assertLessEqual(int(spec.risk_tier), 1, spec.name)
 
     def test_tools_with_fake_session(self):
         page = youtube_page()

@@ -30,6 +30,12 @@ Supported phrasing (after filler words are stripped):
           only lists results).
 - First Google result: "<query> ka pehla result kholo".
 - Read current page: "page par kya hai", "is page ko padho".
+- Create GitHub repo (confirmation-gated): "github par my-project
+  naam ki private repository banao", "ek private repo banao
+  my-project", "create a public repo named my-project". A name is
+  required; without one the router refuses with guidance.
+- Type a draft into the page: "page mein likho <text>",
+  "type karo <text>" (typed only, never sent).
 Only allowlisted app/folder/site IDs can ever be opened.
 """
 
@@ -137,7 +143,8 @@ _HINGLISH_MARKERS = {
     "kholo", "khol", "chalao", "chala", "madad", "stithi", "batao",
     "kya", "haal", "sakte", "bhai", "yaar", "zara", "jara", "mujhe",
     "kitni", "kitna", "baje", "samay", "mera", "meri", "mein",
-    "dhoondo", "dhundo", "bajao", "padho", "pehla",
+    "dhoondo", "dhundo", "bajao", "padho", "pehla", "banao",
+    "likho", "repository", "repo",
 }
 
 _HELP_PHRASES = {
@@ -200,7 +207,10 @@ _REFUSAL = (
     "par lofi music search karo', playing on YouTube such as "
     "'arijit singh song play karo', opening the first Google result "
     "such as 'python tutorial ka pehla result kholo', reading the "
-    "current browser page such as 'page par kya hai', and system "
+    "current browser page such as 'page par kya hai', creating a "
+    "GitHub repository after your confirmation such as 'github par "
+    "my-project naam ki private repository banao', typing a draft "
+    "into the page such as 'page mein likho hello', and system "
     "information such as 'time kya hai' or 'battery kitni hai'."
 )
 
@@ -421,6 +431,94 @@ def _browser_site_route(
     return None
 
 
+
+_REPO_WORDS = {"repo", "repository"}
+_REPO_CREATE_WORDS = {"banao", "bana", "create", "make", "banado"}
+_REPO_NAME_STOPWORDS = {
+    "banao", "bana", "create", "make", "private", "public", "github",
+    "ek", "naam", "ki", "ka", "ke", "par", "mein", "repository",
+    "repo", "named", "name", "a", "an", "the", "karo", "do",
+}
+_REPO_NAME = r"([a-z0-9][a-z0-9._-]*)"
+
+
+def _repo_route(
+    text: str, words: list[str], language: str
+) -> RouteResult | None:
+    """Create a GitHub repository (confirmation happens in the tool).
+
+    The name is parsed from the original text so hyphens, underscores
+    and periods survive normalisation.
+    """
+    if not (_REPO_WORDS & set(words)):
+        return None
+    if not (_REPO_CREATE_WORDS & set(words)):
+        return None
+    if "aur" in words or "and" in words:
+        return None  # multi-step: brain planner
+    visibility = "public" if "public" in words else "private"
+    lowered = text.lower()
+    name = None
+    for pattern in (
+        _REPO_NAME + r"\s+naam\s+(?:ki|ka|ke)\b",
+        r"\bnaam\s+(?:ki|ka|ke)?\s*" + _REPO_NAME,
+        r"\bnamed\s+" + _REPO_NAME,
+        r"\b(?:repo|repository)\s+(?:banao|bana|banado)\s+" + _REPO_NAME,
+        r"\bcreate\s+(?:a\s+)?(?:private\s+|public\s+)?"
+        r"(?:repo|repository)\s+" + _REPO_NAME,
+        r"\b(?:private|public)\s+(?:repo|repository)\s+" + _REPO_NAME,
+    ):
+        match = re.search(pattern, lowered)
+        if match and match.group(1) not in _REPO_NAME_STOPWORDS:
+            name = match.group(1).strip("._-")
+            break
+    if not name:
+        return RouteResult(
+            matched=False,
+            language=language,
+            refusal=(
+                "I can create a GitHub repository, but I need its "
+                "name. Say it like this: 'github par my-project naam "
+                "ki private repository banao'. I will fill the form "
+                "and ask you to confirm before creating anything."
+            ),
+        )
+    return RouteResult(
+        matched=True,
+        intent="create_github_repo",
+        tool_name="create_github_repo",
+        arguments={"name": name, "visibility": visibility},
+        description=f"Create {visibility} GitHub repository '{name}'",
+        language=language,
+    )
+
+
+_TYPE_PATTERN = re.compile(
+    r"^\s*(?:vyron[,! ]+)?(?:bhai[, ]+)?"
+    r"(?:page\s+(?:mein|me|par|pe)\s+|is\s+page\s+(?:mein|me|par|pe)\s+)?"
+    r"(?:likho|likh\s+do|type\s+karo|type)\s+(.+?)\s*$",
+    re.IGNORECASE,
+)
+
+
+def _type_route(text: str, language: str) -> RouteResult | None:
+    """ "page mein likho <text>" -> type a draft (never sent)."""
+    match = _TYPE_PATTERN.match(text.strip())
+    if not match:
+        return None
+    draft = match.group(1).strip().strip("\"'")
+    if not draft or len(draft) > 500:
+        return None
+    return RouteResult(
+        matched=True,
+        intent="type_into_page",
+        tool_name="type_into_page",
+        arguments={"text": draft},
+        description="Type a draft into the current page",
+        language=language,
+    )
+
+
 def route(text: str) -> RouteResult:
     """Route a text command to a registered tool, or refuse honestly."""
     words = _normalise(text)
@@ -468,6 +566,14 @@ def route(text: str) -> RouteResult:
             description="Read the current browser page",
             language=language,
         )
+
+    repo = _repo_route(text, words, language)
+    if repo is not None:
+        return repo
+
+    typed = _type_route(text, language)
+    if typed is not None:
+        return typed
 
     played = _play_route(words, language)
     if played is not None:

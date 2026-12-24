@@ -1,12 +1,13 @@
 """Built-in tools: help, status, open_app, open_folder, system_info,
 open_website, web_search, play_youtube, browser_search_open,
-read_current_page."""
+read_current_page, create_github_repo, type_into_page."""
 
 from __future__ import annotations
 
 from typing import Any, Callable, Mapping, Optional
 
 from vyron.core.cancellation import CancellationToken
+from vyron.core.confirmation import ConfirmationBroker
 from vyron.core.models import RiskTier, ToolResult, ToolSpec, VerificationStatus
 from vyron.tools.app_launcher import (
     AppLauncherAdapter,
@@ -22,8 +23,10 @@ from vyron.tools.browser import (
 from vyron.tools.browser_control import (
     BrowserSearchOpenTool,
     BrowserSession,
+    CreateGitHubRepoTool,
     PlayYouTubeTool,
     ReadCurrentPageTool,
+    TypeIntoPageTool,
 )
 from vyron.tools.system_info import SystemInfoTool
 from vyron.tools.registry import ToolRegistry
@@ -44,7 +47,12 @@ HELP_TEXT = (
     "video on YouTube ('arijit singh song play karo' or 'play lofi "
     "music'); open the first Google result ('python tutorial ka "
     "pehla result kholo'); read the page open in VYRON's browser "
-    "('page par kya hai'); and report system information ('time "
+    "('page par kya hai'); create a GitHub repository after your "
+    "confirmation in VYRON ('github par my-project naam ki private "
+    "repository banao' - I fill the form and only submit after you "
+    "press Confirm); type a draft into the focused text box in "
+    "VYRON's browser without sending it ('page mein likho hello'); "
+    "and report system information ('time "
     "kya hai', 'battery kitni hai', 'system info'). Natural phrasing "
     "works too, for example 'vyron, calculator open karo bhai'."
 )
@@ -95,11 +103,13 @@ def build_default_registry(
     system_info_provider: Optional[Callable[[str], str]] = None,
     browser_adapter: Optional[BrowserAdapter] = None,
     browser_session: Optional[BrowserSession] = None,
+    confirmation_broker: Optional[ConfirmationBroker] = None,
 ) -> ToolRegistry:
-    """Registry with the Alpha 0.6 tool set.
+    """Registry with the Alpha 0.7 tool set.
 
     help, status, open_app, open_folder, system_info, open_website,
-    web_search, play_youtube, browser_search_open, read_current_page.
+    web_search, play_youtube, browser_search_open, read_current_page,
+    create_github_repo (confirmation-gated), type_into_page.
 
     ``status_provider`` is wired after engine creation (the engine needs
     the registry first); until then status reports a basic line.
@@ -141,4 +151,8 @@ def build_default_registry(
     registry.register(search_open.spec, search_open)
     read_page = ReadCurrentPageTool(browser_session)
     registry.register(read_page.spec, read_page)
+    create_repo = CreateGitHubRepoTool(browser_session, confirmation_broker)
+    registry.register(create_repo.spec, create_repo)
+    type_page = TypeIntoPageTool(browser_session)
+    registry.register(type_page.spec, type_page)
     return registry

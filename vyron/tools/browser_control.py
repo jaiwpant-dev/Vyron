@@ -11,11 +11,14 @@ A persistent profile directory keeps the user's own logins between
 runs. VYRON never fills in credentials: if a site asks for a login,
 the user logs in themselves in the visible window once.
 
-Safety scope for this phase: play the first YouTube result for a
-query, open the first Google result for a query, and read the current
-page aloud in the Response panel. There are deliberately no
-create/submit/send/login/password actions; those arrive later behind
-explicit confirmation. Page text read by ``read_current_page`` stays
+Alpha 0.7 adds the first confirmation-gated inside action: creating a
+GitHub repository. The form is filled in the visible browser, then
+VYRON asks for explicit confirmation in its own window and only
+submits after the user confirms. ``type_into_page`` types a draft
+into the focused text box without pressing Enter/send, and refuses
+password fields. Sending messages, deleting, settings changes and
+login/password entry remain unavailable. Page text read by
+``read_current_page`` stays
 on this machine: it is shown in the Response panel, never sent to the
 brain, and not written to task history.
 
@@ -39,6 +42,7 @@ from typing import Any, Callable, Mapping, Optional, Sequence
 from urllib.parse import parse_qs, urlparse
 
 from vyron.core.cancellation import CancellationToken
+from vyron.core.confirmation import ConfirmationBroker, ConfirmationOutcome
 from vyron.core.models import (
     ArgumentSpec,
     RiskTier,
@@ -446,6 +450,39 @@ class BrowserSession:
 
         return self._submit(_read, timeout=15.0, token=token)
 
+    def create_github_repo(
+        self,
+        name: str,
+        visibility: str,
+        description: str,
+        confirm: Callable[[str], Any],
+        token: Optional[CancellationToken] = None,
+    ) -> dict[str, str]:
+        # Long timeout: includes up to 120s waiting for confirmation.
+        return self._submit(
+            lambda: create_github_repo_on_page(
+                self._ensure_page(),
+                name,
+                visibility,
+                description,
+                confirm,
+                token,
+            ),
+            timeout=240.0,
+            token=token,
+        )
+
+    def type_into_page(
+        self, text: str, token: Optional[CancellationToken] = None
+    ) -> dict[str, Any]:
+        def _type() -> dict[str, Any]:
+            page = self._current_page()
+            if page is None:
+                raise BrowserControlError(NO_PAGE_MESSAGE)
+            return type_into_page_on_page(page, text, token)
+
+        return self._submit(_type, timeout=20.0, token=token)
+
     def close(self) -> None:
         """Close the browser cleanly. Safe to call when never started."""
         if self._thread is None:
@@ -789,6 +826,492 @@ class ReadCurrentPageTool:
             format_page_reading(page["title"], page["url"], page["text"]),
             title=page["title"],
             url=page["url"],
+            local_only=True,
+        )
+        result.verification = VerificationStatus.VERIFIED
+        return result
+
+# -- Alpha 0.7: confirmation-gated inside actions ---------------------------
+
+GITHUB_NEW_REPO_URL = "https://github.com/new"
+MAX_REPO_NAME_LENGTH = 100
+MAX_REPO_DESCRIPTION_LENGTH = 350
+MAX_TYPE_TEXT_LENGTH = 500
+
+GITHUB_LOGIN_MESSAGE = (
+    "GitHub is asking for a login in VYRON's browser window. Log in "
+    "yourself there (VYRON never fills in credentials), then ask me "
+    "again. The login is remembered in VYRON's browser profile."
+)
+
+_REPO_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+
+# Marker comments let unit-test fakes recognise each script.
+_GITHUB_LOGIN_JS = """
+() => { /* vyron-login-check */
+  return !!document.querySelector('input[type="password"]')
+    || location.pathname.startsWith('/login');
+}
+"""
+
+_GITHUB_AVAILABILITY_JS = """
+() => { /* vyron-availability */
+  const text = document.body ? document.body.innerText : '';
+  const match = text.match(
+    /[^\\n]*(already exists|is available|already taken|name is)[^\\n]*/i);
+  return match ? match[0].trim() : '';
+}
+"""
+
+_FOCUSED_ELEMENT_JS = """
+() => { /* vyron-focused-element */
+  const el = document.activeElement;
+  if (!el) return {tag: '', type: '', editable: false};
+  const tag = (el.tagName || '').toLowerCase();
+  const type = (el.getAttribute && el.getAttribute('type') || '').toLowerCase();
+  const editable = !!el.isContentEditable || tag === 'textarea'
+    || (tag === 'input' && !['password','checkbox','radio','submit',
+        'button','file','hidden'].includes(type));
+  return {tag, type, editable};
+}
+"""
+
+
+class ConfirmationDeclinedError(BrowserControlError):
+    """User did not approve; the consequential action did not happen."""
+
+
+def validate_github_repo_name(name: str) -> Optional[str]:
+    """GitHub repository-name rules. Returns an error or None."""
+    cleaned = (name or "").strip()
+    if not cleaned:
+        return "A repository name is required."
+    if len(cleaned) > MAX_REPO_NAME_LENGTH:
+        return (
+            f"Repository names can be at most {MAX_REPO_NAME_LENGTH} "
+            "characters."
+        )
+    if cleaned in (".", "..") or cleaned.endswith(".git"):
+        return f"'{cleaned}' is not a valid GitHub repository name."
+    if not _REPO_NAME_RE.match(cleaned):
+        return (
+            f"'{cleaned}' is not a valid GitHub repository name. Use "
+            "letters, numbers, hyphens, underscores and periods, "
+            "starting with a letter or number."
+        )
+    return None
+
+
+def github_repo_confirmation_summary(
+    name: str, visibility: str, description: str = ""
+) -> str:
+    summary = f"Create {visibility} GitHub repository '{name}'?"
+    if description.strip():
+        summary += f" Description: {description.strip()}"
+    return summary
+
+
+def is_github_login_page(page: Any) -> bool:
+    url = str(getattr(page, "url", "") or "")
+    path = urlparse(url).path.lower()
+    if path.startswith("/login") or path.startswith("/session"):
+        return True
+    try:
+        return bool(page.evaluate(_GITHUB_LOGIN_JS))
+    except Exception:
+        return False
+
+
+def _fill_first(page: Any, selectors: Sequence[str], value: str) -> bool:
+    for selector in selectors:
+        try:
+            locator = page.locator(selector).first
+            locator.fill(value, timeout=_CLICK_TIMEOUT_MS)
+            return True
+        except Exception:
+            continue
+    return False
+
+
+def _select_visibility(page: Any, visibility: str) -> bool:
+    """Click the Public/Private radio. Several selector strategies."""
+    selectors = [
+        f'input[type="radio"][value="{visibility}"]',
+        f'input[name="repository[visibility]"][value="{visibility}"]',
+    ]
+    for selector in selectors:
+        try:
+            page.locator(selector).first.check(timeout=_CLICK_TIMEOUT_MS)
+            return True
+        except Exception:
+            pass
+        try:
+            page.locator(selector).first.click(timeout=_CLICK_TIMEOUT_MS)
+            return True
+        except Exception:
+            continue
+    try:
+        label = "Private" if visibility == "private" else "Public"
+        page.get_by_label(label).first.click(timeout=_CLICK_TIMEOUT_MS)
+        return True
+    except Exception:
+        return False
+
+
+def _availability_message(page: Any) -> str:
+    try:
+        page.wait_for_timeout(1_200)
+    except Exception:
+        pass
+    try:
+        return str(page.evaluate(_GITHUB_AVAILABILITY_JS) or "").strip()
+    except Exception:
+        return ""
+
+
+def _declined_message(outcome: ConfirmationOutcome, name: str) -> str:
+    if outcome is ConfirmationOutcome.TIMED_OUT:
+        return (
+            f"Cancelled: no confirmation to create repository "
+            f"'{name}' within the time limit, so it was NOT created. "
+            "The filled GitHub form is left open in the browser."
+        )
+    if outcome is ConfirmationOutcome.STOPPED:
+        return (
+            f"Stopped before creating repository '{name}'; it was "
+            "NOT created. The filled GitHub form is left open."
+        )
+    return (
+        f"Cancelled by you: repository '{name}' was NOT created. "
+        "The filled GitHub form is left open in the browser if you "
+        "want to finish it yourself."
+    )
+
+
+def create_github_repo_on_page(
+    page: Any,
+    name: str,
+    visibility: str,
+    description: str,
+    confirm: Callable[[str], Any],
+    token: Optional[CancellationToken] = None,
+) -> dict[str, str]:
+    """Fill GitHub's new-repo form, ask, and only then submit.
+
+    ``confirm`` receives the exact summary and returns a
+    ConfirmationOutcome (or bool). Nothing is submitted unless it
+    approves.
+    """
+    error = validate_github_repo_name(name)
+    if error:
+        raise BrowserControlError(error)
+    if visibility not in ("private", "public"):
+        raise BrowserControlError(
+            "Repository visibility must be 'private' or 'public'."
+        )
+    _check_cancelled(token)
+    _goto(page, GITHUB_NEW_REPO_URL)
+    dismiss_consent(page)
+    if is_github_login_page(page):
+        raise BrowserControlError(GITHUB_LOGIN_MESSAGE)
+    _wait_best_effort(page, "#repository_name", timeout_ms=10_000)
+    _check_cancelled(token)
+    filled = _fill_first(
+        page,
+        (
+            "#repository_name",
+            'input[name="repository[name]"]',
+            'input[aria-label="Repository name"]',
+        ),
+        name,
+    )
+    if not filled:
+        if is_github_login_page(page):
+            raise BrowserControlError(GITHUB_LOGIN_MESSAGE)
+        raise BrowserControlError(
+            "I opened GitHub's new-repository page but could not find "
+            "the repository name field (GitHub may have changed the "
+            "form). Nothing was created; the page is left open for you."
+        )
+    if description.strip():
+        _fill_first(
+            page,
+            (
+                "#repository_description",
+                'input[name="repository[description]"]',
+                'textarea[name="repository[description]"]',
+            ),
+            description.strip(),
+        )  # best effort: description is optional on GitHub
+    if not _select_visibility(page, visibility):
+        raise BrowserControlError(
+            f"I filled the repository name but could not select "
+            f"'{visibility}' visibility, so I did not create "
+            "anything. The form is left open for you."
+        )
+    availability = _availability_message(page)
+    lowered = availability.lower()
+    if "already exists" in lowered or "already taken" in lowered:
+        raise BrowserControlError(
+            f"GitHub says the name '{name}' is already taken on your "
+            "account. Nothing was created; try another name. "
+            f"({availability})"
+        )
+    _check_cancelled(token)
+    summary = github_repo_confirmation_summary(name, visibility, description)
+    raw_outcome = confirm(summary)
+    if isinstance(raw_outcome, ConfirmationOutcome):
+        outcome = raw_outcome
+    else:
+        outcome = (
+            ConfirmationOutcome.APPROVED
+            if raw_outcome
+            else ConfirmationOutcome.CANCELLED
+        )
+    if not outcome.approved:
+        raise ConfirmationDeclinedError(_declined_message(outcome, name))
+    _check_cancelled(token)
+    # Submit only now, after explicit confirmation.
+    submitted = False
+    try:
+        page.get_by_role(
+            "button", name="Create repository"
+        ).first.click(timeout=_CLICK_TIMEOUT_MS)
+        submitted = True
+    except Exception:
+        try:
+            page.locator('button[type="submit"]').first.click(
+                timeout=_CLICK_TIMEOUT_MS
+            )
+            submitted = True
+        except Exception:
+            submitted = False
+    if not submitted:
+        raise BrowserControlError(
+            "You confirmed, but I could not find GitHub's 'Create "
+            "repository' button. The filled form is left open so you "
+            "can click it yourself."
+        )
+    # Verify navigation to the new repository page.
+    for _ in range(30):
+        url = str(getattr(page, "url", "") or "")
+        parsed = urlparse(url)
+        parts = [p for p in parsed.path.split("/") if p]
+        if (
+            parsed.netloc.endswith("github.com")
+            and len(parts) == 2
+            and parts[1].lower() == name.lower()
+        ):
+            try:
+                title = re.sub(r"\s+", " ", page.title() or "").strip()
+            except Exception:
+                title = ""
+            return {"name": name, "url": url, "title": title}
+        try:
+            page.wait_for_timeout(500)
+        except Exception:
+            break
+    raise BrowserControlError(
+        "I submitted the form but could not confirm the repository "
+        "page opened. Check the browser window; the repository may "
+        "or may not have been created."
+    )
+
+
+def type_into_page_on_page(
+    page: Any, text: str, token: Optional[CancellationToken] = None
+) -> dict[str, Any]:
+    """Type a draft into the focused editable element. Never sends."""
+    _check_cancelled(token)
+    try:
+        state = page.evaluate(_FOCUSED_ELEMENT_JS) or {}
+    except Exception as exc:
+        raise BrowserControlError(
+            "I could not inspect the current page to type into it."
+        ) from exc
+    if isinstance(state, Mapping):
+        field_type = str(state.get("type") or "").lower()
+        editable = bool(state.get("editable"))
+    else:
+        field_type, editable = "", False
+    if field_type == "password":
+        raise BrowserControlError(
+            "The focused field is a password field. I will not type "
+            "into password fields; enter credentials yourself."
+        )
+    if not editable:
+        raise BrowserControlError(
+            "No text box is focused in VYRON's browser. Click into "
+            "the text box first, then ask me to type."
+        )
+    _check_cancelled(token)
+    try:
+        page.keyboard.type(text)
+    except Exception as exc:
+        raise BrowserControlError(
+            "Typing into the page failed. The browser is left open."
+        ) from exc
+    return {"chars": len(text)}
+
+
+class CreateGitHubRepoTool:
+    """Tool: create a GitHub repository, confirmation-gated."""
+
+    def __init__(
+        self,
+        session: Optional[BrowserSession] = None,
+        broker: Optional[ConfirmationBroker] = None,
+    ) -> None:
+        self._session = session
+        self._broker = broker
+
+    @property
+    def _browser(self) -> BrowserSession:
+        return self._session or default_browser_session()
+
+    @property
+    def spec(self) -> ToolSpec:
+        return ToolSpec(
+            name="create_github_repo",
+            description=(
+                "Create a new GitHub repository in VYRON's controlled "
+                "browser. The form is filled, then the user must "
+                "confirm in VYRON before anything is submitted. Use "
+                "for requests like 'github par my-project naam ki "
+                "private repository banao' or 'create a public repo "
+                "named my-project'. A name is required; if the user "
+                "did not give one, ask for it instead of inventing "
+                "one. Default visibility is private unless the user "
+                "says public."
+            ),
+            input_schema={
+                "name": ArgumentSpec(
+                    type=str,
+                    required=True,
+                    description=(
+                        "Repository name: letters, numbers, hyphens, "
+                        "underscores, periods."
+                    ),
+                    non_empty=True,
+                    max_length=MAX_REPO_NAME_LENGTH,
+                ),
+                "visibility": ArgumentSpec(
+                    type=str,
+                    required=False,
+                    allowed_values=frozenset({"private", "public"}),
+                    description="private (default) or public.",
+                ),
+                "description": ArgumentSpec(
+                    type=str,
+                    required=False,
+                    description="Optional repository description.",
+                    max_length=MAX_REPO_DESCRIPTION_LENGTH,
+                ),
+            },
+            risk_tier=RiskTier.CONSEQUENTIAL,
+            cancellable=True,
+            timeout_seconds=300.0,
+            idempotent=False,
+            verify=_verified,
+            requires_confirmation=True,
+            confirmation_mode="during",
+            confirmation_summary=lambda args: (
+                github_repo_confirmation_summary(
+                    str(args.get("name", "")),
+                    str(args.get("visibility", "private")),
+                    str(args.get("description", "")),
+                )
+            ),
+        )
+
+    def __call__(
+        self, arguments: Mapping[str, Any], token: CancellationToken
+    ) -> ToolResult:
+        name = str(arguments.get("name", "")).strip()
+        visibility = str(arguments.get("visibility", "private"))
+        description = str(arguments.get("description", "") or "")
+        error = validate_github_repo_name(name)
+        if error:
+            return ToolResult.fail(error)
+        if self._broker is None:
+            return ToolResult.fail(
+                "Creating a repository needs the confirmation dialog, "
+                "which is not available in this run. Nothing was "
+                "created."
+            )
+        broker = self._broker
+
+        def confirm(summary: str) -> ConfirmationOutcome:
+            return broker.request(summary, token=token)
+
+        try:
+            outcome = self._browser.create_github_repo(
+                name, visibility, description, confirm, token
+            )
+        except BrowserControlError as exc:
+            return ToolResult.fail(str(exc))
+        result = ToolResult.ok(
+            f"Created {visibility} GitHub repository '{name}': "
+            f"{outcome['url']}",
+            name=name,
+            visibility=visibility,
+            url=outcome["url"],
+        )
+        result.verification = VerificationStatus.VERIFIED
+        return result
+
+
+class TypeIntoPageTool:
+    """Tool: type a draft into the focused page text box (no send)."""
+
+    def __init__(self, session: Optional[BrowserSession] = None) -> None:
+        self._session = session
+
+    @property
+    def _browser(self) -> BrowserSession:
+        return self._session or default_browser_session()
+
+    @property
+    def spec(self) -> ToolSpec:
+        return ToolSpec(
+            name="type_into_page",
+            description=(
+                "Type text into the currently focused text box in "
+                "VYRON's controlled browser, as a draft only: it "
+                "never presses Enter and never sends or submits. "
+                "Use for requests like 'page mein likho hello' or "
+                "'type karo hello'. Refuses password fields. "
+                "Sending the message afterwards is not available."
+            ),
+            input_schema={
+                "text": ArgumentSpec(
+                    type=str,
+                    required=True,
+                    description="Draft text to type (not sent).",
+                    non_empty=True,
+                    max_length=MAX_TYPE_TEXT_LENGTH,
+                )
+            },
+            risk_tier=RiskTier.LOW,
+            cancellable=True,
+            timeout_seconds=30.0,
+            idempotent=False,
+            verify=_verified,
+        )
+
+    def __call__(
+        self, arguments: Mapping[str, Any], token: CancellationToken
+    ) -> ToolResult:
+        text = str(arguments.get("text", ""))
+        try:
+            outcome = self._browser.type_into_page(text, token)
+        except BrowserControlError as exc:
+            return ToolResult.fail(str(exc))
+        # The typed text itself is not echoed into summaries/logs.
+        result = ToolResult.ok(
+            f"Typed {outcome['chars']} characters into the page as "
+            "a draft. I did not press Enter or send anything.",
+            chars=outcome["chars"],
             local_only=True,
         )
         result.verification = VerificationStatus.VERIFIED

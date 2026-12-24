@@ -186,10 +186,15 @@ class RegistryValidationTest(unittest.TestCase):
             names,
             {"help", "status", "open_app", "open_folder", "system_info",
              "open_website", "web_search", "play_youtube",
-             "browser_search_open", "read_current_page"},
+             "browser_search_open", "read_current_page",
+             "create_github_repo", "type_into_page"},
         )
         for spec in registry.list_specs():
-            self.assertLessEqual(int(spec.risk_tier), 1, spec.name)
+            if spec.name == "create_github_repo":
+                self.assertEqual(int(spec.risk_tier), 2, spec.name)
+                self.assertTrue(spec.requires_confirmation)
+            else:
+                self.assertLessEqual(int(spec.risk_tier), 1, spec.name)
 
 
 class LauncherMappingTest(unittest.TestCase):

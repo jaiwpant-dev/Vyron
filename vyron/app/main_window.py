@@ -3,8 +3,9 @@
 Alpha 0.4 layout: the Response panel (VYRON's latest reply in plain
 language) is the primary surface, the Execution Monitor below it shows
 live plan progress with Stop/Abort, and the Activity log is secondary
-and collapsed by default. Everything renders from the core event
-stream; the UI never blocks on tool execution.
+and collapsed by default. Alpha 0.7 adds a confirmation panel with
+Confirm/Cancel for consequential actions. Everything renders from
+the core event stream; the UI never blocks on tool execution.
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ from PySide6.QtWidgets import (
 )
 
 from vyron import __version__
+from vyron.app.confirmation_panel import ConfirmationPanel
 from vyron.app.execution_monitor import ExecutionMonitor
 from vyron.app.floating_widget import FloatingWidget
 from vyron.app.orb import OrbWidget
@@ -30,7 +32,7 @@ from vyron.app.response_panel import ResponsePanel
 from vyron.app.view_models import outcome_kind, outcome_label, session_state_label
 from vyron.core.engine import VyronEngine
 from vyron.core.events import Event, EventType
-from vyron.core.models import PlanStep, SessionState, Task
+from vyron.core.models import SessionState, Task
 
 _TERMINAL_EVENTS = {
     EventType.TASK_COMPLETED,
@@ -63,6 +65,7 @@ class MainWindow(QMainWindow):
         floating_button.clicked.connect(self._toggle_floating)
 
         self.response = ResponsePanel()
+        self.confirmation = ConfirmationPanel(engine.confirmation_broker)
         self.monitor = ExecutionMonitor(engine)
 
         # Activity log: secondary detail, collapsed by default.
@@ -87,6 +90,7 @@ class MainWindow(QMainWindow):
         right = QVBoxLayout()
         right.addLayout(command_row)
         right.addWidget(self.response, stretch=1)
+        right.addWidget(self.confirmation)
         right.addWidget(self.monitor)
         right.addWidget(self._log_toggle)
         right.addWidget(self._log)
@@ -110,19 +114,10 @@ class MainWindow(QMainWindow):
         if not text:
             return
         self.input.clear()
-        task = self._engine.submit(text, confirm=self._confirm)
+        task = self._engine.submit(text)
         self._current_task_id = task.id
         self.response.show_task(task)
         self.monitor.show_task(task)
-
-    def _confirm(self, task: Task, step: PlanStep) -> bool:
-        """Confirmation dialog for Tier 2/3 steps.
-
-        Note: called from the task-runner thread. No built-in tool needs
-        confirmation yet; before the first Tier 2 tool ships this must
-        move to a queued GUI-thread dialog.
-        """
-        return False
 
     def _toggle_floating(self) -> None:
         self._floating.setVisible(not self._floating.isVisible())

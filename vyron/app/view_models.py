@@ -172,6 +172,11 @@ def response_body(task: Task) -> str:
             return "Understanding your request and building a plan…"
         if task.status is TaskStatus.QUEUED:
             return "Queued behind the current task."
+        if task.status is TaskStatus.WAITING_CONFIRMATION:
+            return (
+                "Waiting for your confirmation above. Nothing "
+                "consequential will happen until you press Confirm."
+            )
         active = next(
             (s for s in task.plan_steps if s.status is StepStatus.RUNNING), None
         )

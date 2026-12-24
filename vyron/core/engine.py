@@ -14,8 +14,9 @@ from typing import Optional
 
 from vyron import __version__
 from vyron.core.cancellation import CancellationToken, CancelKind
+from vyron.core.confirmation import ConfirmationBroker, ConfirmationRequest
 from vyron.core.events import Event, EventBus, EventType
-from vyron.core.models import SessionState, Task
+from vyron.core.models import SessionState, Task, TaskStatus
 from vyron.core.planner import DeterministicPlanner, Planner
 from vyron.core.task_runner import ConfirmCallback, TaskRunner
 from vyron.tools.registry import ToolRegistry
@@ -29,12 +30,24 @@ class VyronEngine:
         planner: Optional[Planner] = None,
         on_task_change=None,
         brain_status=None,
+        confirmation_broker: ConfirmationBroker | None = None,
     ) -> None:
         self._brain_status = brain_status
+        self._on_task_change = on_task_change
         self.registry = registry
         self.bus = bus or EventBus()
+        # Shared with tools that confirm mid-execution (e.g. before
+        # submitting a filled GitHub form) and with the UI panel.
+        self.confirmation_broker = confirmation_broker or ConfirmationBroker()
         self._planner = planner or DeterministicPlanner(registry)
-        self._runner = TaskRunner(registry, self._planner, self.bus, on_task_change)
+        self._runner = TaskRunner(
+            registry,
+            self._planner,
+            self.bus,
+            on_task_change,
+            confirmation_broker=self.confirmation_broker,
+        )
+        self.confirmation_broker.add_listener(self._on_confirmation)
         self._session_state = SessionState.STANDBY
         self._tasks: dict[str, Task] = {}
         self._tokens: dict[str, CancellationToken] = {}
@@ -74,6 +87,56 @@ class VyronEngine:
         elif event.type is EventType.TASK_STOPPED:
             self._set_session_state(SessionState.STOPPED)
             self._set_session_state(SessionState.STANDBY)
+
+    def _on_confirmation(
+        self, request: ConfirmationRequest, phase: str
+    ) -> None:
+        """Reflect tool-internal confirmation waits in task state/events.
+
+        Step-level gates already set WAITING_CONFIRMATION in the
+        runner; this covers tools that ask mid-execution.
+        """
+        active = self._runner.active_task
+        if phase == "requested":
+            if active is not None and active.status is TaskStatus.RUNNING:
+                try:
+                    active.transition(TaskStatus.WAITING_CONFIRMATION)
+                except Exception:
+                    pass
+                self.bus.publish(
+                    Event(
+                        type=EventType.CONFIRMATION_REQUESTED,
+                        task_id=active.id,
+                        message=f"Confirmation required: {request.summary}",
+                    )
+                )
+                if self._on_task_change is not None:
+                    try:
+                        self._on_task_change(active)
+                    except Exception:
+                        pass
+        elif phase == "resolved":
+            if (
+                active is not None
+                and active.status is TaskStatus.WAITING_CONFIRMATION
+            ):
+                try:
+                    active.transition(TaskStatus.RUNNING)
+                except Exception:
+                    pass
+                if self._on_task_change is not None:
+                    try:
+                        self._on_task_change(active)
+                    except Exception:
+                        pass
+
+    @property
+    def pending_confirmation(self) -> ConfirmationRequest | None:
+        return self.confirmation_broker.pending_request
+
+    def resolve_confirmation(self, approved: bool) -> bool:
+        """Answer the pending confirmation question (UI Confirm/Cancel)."""
+        return self.confirmation_broker.resolve(approved)
 
     # -- tasks ---------------------------------------------------------------
 

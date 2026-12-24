@@ -14,6 +14,11 @@ from dataclasses import dataclass
 from typing import Callable, Optional
 
 from vyron.core.cancellation import CancellationToken, CancelKind
+from vyron.core.confirmation import (
+    DEFAULT_CONFIRMATION_TIMEOUT_SECONDS,
+    ConfirmationBroker,
+    ConfirmationOutcome,
+)
 from vyron.core.events import Event, EventBus, EventType
 from vyron.core.models import (
     PlanStep,
@@ -32,6 +37,10 @@ ChangeCallback = Callable[[Task], None]
 
 _POLL_SECONDS = 0.01
 
+# Tools whose output is local-only: shown in the Response panel, never
+# written to the event/activity log (page text, typed text).
+_LOCAL_ONLY_TOOLS = {"read_current_page", "type_into_page"}
+
 
 @dataclass
 class _QueuedTask:
@@ -47,11 +56,17 @@ class TaskRunner:
         planner: Planner,
         bus: EventBus,
         on_change: Optional[ChangeCallback] = None,
+        confirmation_broker: Optional[ConfirmationBroker] = None,
+        confirmation_timeout_seconds: float = (
+            DEFAULT_CONFIRMATION_TIMEOUT_SECONDS
+        ),
     ) -> None:
         self._registry = registry
         self._planner = planner
         self._bus = bus
         self._on_change = on_change
+        self._broker = confirmation_broker
+        self._confirmation_timeout = confirmation_timeout_seconds
         self._queue: list[_QueuedTask] = []
         self._active: Optional[_QueuedTask] = None
         self._condition = threading.Condition()
@@ -168,6 +183,15 @@ class TaskRunner:
                 self._emit(EventType.TASK_FAILED, task, task.result_summary)
                 self._changed(task)
                 return
+            if outcome == "declined":
+                # User cancelled at the confirmation gate: the step was
+                # skipped and nothing ran. That is a clean stop, not a
+                # failure.
+                self._skip_remaining(task)
+                task.transition(TaskStatus.STOPPED)
+                self._emit(EventType.TASK_STOPPED, task, task.result_summary)
+                self._changed(task)
+                return
 
         summaries = [s.output_summary for s in task.plan_steps if s.output_summary]
         if planned.reply:
@@ -175,15 +199,83 @@ class TaskRunner:
         task.result_summary = " ".join(summaries) or "Done."
         task.verification_result = self._overall_verification(task)
         task.transition(TaskStatus.COMPLETED)
-        # Page text from read_current_page is shown in the Response
-        # panel only; it never enters the event/activity log.
+        # Local-only output (page text, typed text) is shown in the
+        # Response panel only; it never enters the event/activity log.
         completed_message = (
-            "Read the current page."
-            if any(s.tool_name == "read_current_page" for s in task.plan_steps)
+            "Done (details in the Response panel)."
+            if any(s.tool_name in _LOCAL_ONLY_TOOLS for s in task.plan_steps)
             else task.result_summary
         )
         self._emit(EventType.TASK_COMPLETED, task, completed_message)
         self._changed(task)
+
+    def _ask_confirmation(
+        self, item: _QueuedTask, step: PlanStep, spec, arguments
+    ) -> ConfirmationOutcome:
+        """Pause in WAITING_CONFIRMATION until the user answers.
+
+        Uses the shared broker (UI panel) when wired, else a legacy
+        per-submit confirm callback, else refuses honestly. Timeout
+        and Stop/Abort both cancel without executing.
+        """
+        task, token = item.task, item.token
+        summary = step.description
+        if spec.confirmation_summary is not None:
+            try:
+                summary = spec.confirmation_summary(arguments) or summary
+            except Exception:
+                pass
+        task.transition(TaskStatus.WAITING_CONFIRMATION)
+        self._emit(
+            EventType.CONFIRMATION_REQUESTED,
+            task,
+            f"Confirmation required: {summary}",
+            step,
+        )
+        self._changed(task)
+        try:
+            if item.confirm is not None:
+                return self._ask_via_callback(item, step)
+            if self._broker is not None:
+                return self._broker.request(
+                    summary,
+                    timeout_seconds=self._confirmation_timeout,
+                    token=token,
+                )
+            return ConfirmationOutcome.CANCELLED
+        finally:
+            if task.status is TaskStatus.WAITING_CONFIRMATION:
+                task.transition(TaskStatus.RUNNING)
+                self._changed(task)
+
+    def _ask_via_callback(
+        self, item: _QueuedTask, step: PlanStep
+    ) -> ConfirmationOutcome:
+        """Legacy confirm callback, with the same timeout/stop rules."""
+        holder: dict[str, bool] = {}
+
+        def ask() -> None:
+            try:
+                holder["approved"] = bool(item.confirm(item.task, step))
+            except Exception:
+                holder["approved"] = False
+
+        thread = threading.Thread(
+            target=ask, name="vyron-confirm", daemon=True
+        )
+        thread.start()
+        deadline = time.monotonic() + self._confirmation_timeout
+        while thread.is_alive():
+            if item.token.is_cancelled:
+                return ConfirmationOutcome.STOPPED
+            if time.monotonic() >= deadline:
+                return ConfirmationOutcome.TIMED_OUT
+            thread.join(_POLL_SECONDS)
+        return (
+            ConfirmationOutcome.APPROVED
+            if holder.get("approved")
+            else ConfirmationOutcome.CANCELLED
+        )
 
     def _run_step(self, item: _QueuedTask, step: PlanStep) -> str:
         """Run one step. Returns 'ok', 'failed', or 'cancelled'."""
@@ -203,27 +295,27 @@ class TaskRunner:
             return "failed"
 
         if step.requires_confirmation:
-            task.transition(TaskStatus.WAITING_CONFIRMATION)
-            self._emit(
-                EventType.CONFIRMATION_REQUESTED,
-                task,
-                f"Confirmation required: {step.description}",
-                step,
-            )
-            self._changed(task)
-            approved = bool(item.confirm and item.confirm(task, step))
-            if token.is_cancelled:
-                task.transition(TaskStatus.RUNNING)
+            outcome = self._ask_confirmation(item, step, spec, arguments)
+            if outcome is ConfirmationOutcome.STOPPED or token.is_cancelled:
                 return "cancelled"
-            if not approved:
+            if not outcome.approved:
                 step.transition(StepStatus.SKIPPED)
-                step.error = "Not confirmed by the user."
-                task.result_summary = f"Cancelled before running: {step.description}"
-                task.transition(TaskStatus.RUNNING)
+                if outcome is ConfirmationOutcome.TIMED_OUT:
+                    step.error = "No confirmation within the time limit."
+                    task.result_summary = (
+                        f"Cancelled: no confirmation for "
+                        f"'{step.description}' within "
+                        f"{self._confirmation_timeout:g} seconds. "
+                        "Nothing was executed."
+                    )
+                else:
+                    step.error = "Not confirmed by the user."
+                    task.result_summary = (
+                        f"Cancelled by you before running: "
+                        f"{step.description}. Nothing was executed."
+                    )
                 self._changed(task)
-                return "failed"
-            task.transition(TaskStatus.RUNNING)
-            self._changed(task)
+                return "declined"
 
         task.active_step_id = step.id
         step.transition(StepStatus.RUNNING)
@@ -281,8 +373,8 @@ class TaskRunner:
             self._emit(
                 EventType.STEP_COMPLETED,
                 task,
-                "Read the current page."
-                if step.tool_name == "read_current_page"
+                "Done (details in the Response panel)."
+                if step.tool_name in _LOCAL_ONLY_TOOLS
                 else result.output_summary,
                 step,
             )

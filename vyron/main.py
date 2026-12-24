@@ -8,6 +8,7 @@ from vyron.brain.planner import BrainPlanner
 from vyron.brain.providers import ChatProvider, GeminiProvider, GroqProvider
 from vyron.config.secrets import get_secret
 from vyron.config.settings import Settings
+from vyron.core.confirmation import ConfirmationBroker
 from vyron.core.engine import VyronEngine
 from vyron.storage.db import Database
 from vyron.storage.repositories import TaskRepository
@@ -66,8 +67,13 @@ def build_engine(settings: Settings | None = None) -> VyronEngine:
     def help_provider() -> str:
         return HELP_TEXT_WITH_BRAIN if providers else HELP_TEXT_NO_BRAIN
 
+    # One broker shared by confirmation-gated tools, the runner, the
+    # engine, and the UI confirmation panel.
+    broker = ConfirmationBroker()
     registry = build_default_registry(
-        status_provider=status_provider, help_provider=help_provider
+        status_provider=status_provider,
+        help_provider=help_provider,
+        confirmation_broker=broker,
     )
     planner = BrainPlanner(registry, providers)
 
@@ -80,6 +86,7 @@ def build_engine(settings: Settings | None = None) -> VyronEngine:
         planner=planner,
         on_task_change=on_task_change,
         brain_status=planner.status_text,
+        confirmation_broker=broker,
     )
     engine_holder["engine"] = engine
     if repository is not None:

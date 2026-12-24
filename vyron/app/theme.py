@@ -138,6 +138,30 @@ class Theme:
             padding: {self.spacing_xs}px;
         }}
         #activityLog {{ color: {self.text_muted}; font-size: 10pt; }}
+        #confirmationPanel {{
+            background: {self.surface_muted};
+            border: 1px solid {self.warning};
+            border-radius: {self.radius_md}px;
+            padding: {self.spacing_md}px;
+        }}
+        #confirmationPanel QLabel {{ background: transparent; }}
+        #confirmationSummary {{
+            font-size: {self.font_headline_pt}pt;
+            font-weight: bold;
+        }}
+        #confirmationHint {{ color: {self.text_muted}; }}
+        #confirmButton {{
+            background: {self.accent_deep};
+            color: {self.text};
+            border: 1px solid {self.accent};
+            padding: {self.spacing_sm}px {self.spacing_lg}px;
+            font-weight: bold;
+        }}
+        #cancelButton {{
+            border: 1px solid {self.danger};
+            padding: {self.spacing_sm}px {self.spacing_lg}px;
+            font-weight: bold;
+        }}
         """
 
 

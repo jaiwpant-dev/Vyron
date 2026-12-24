@@ -157,6 +157,39 @@ class UiSmokeTests(unittest.TestCase):
         self.assertEqual(self.window.orb.display_text, "ERROR")
         self._assert_no_raw_wording()
 
+    def test_confirmation_panel_shows_and_cancel_works(self):
+        import threading
+
+        from vyron.core.confirmation import ConfirmationOutcome
+
+        broker = self.engine.confirmation_broker
+        self.assertFalse(self.window.confirmation.isVisible())
+        holder = {}
+        thread = threading.Thread(
+            target=lambda: holder.setdefault(
+                "outcome",
+                broker.request(
+                    "Create private GitHub repository 'my-project'?"
+                ),
+            ),
+            daemon=True,
+        )
+        thread.start()
+        deadline = time.monotonic() + 5
+        while not self.window.confirmation.isVisible() \
+                and time.monotonic() < deadline:
+            self.app.processEvents()
+            time.sleep(0.01)
+        self.assertTrue(self.window.confirmation.isVisible())
+        self.assertIn(
+            "my-project", self.window.confirmation.summary_text
+        )
+        self.window.confirmation.cancel_button.click()
+        thread.join(5)
+        self.assertIs(holder["outcome"], ConfirmationOutcome.CANCELLED)
+        self.app.processEvents()
+        self.assertFalse(self.window.confirmation.isVisible())
+
     def test_collapsing_monitor_and_log_defaults(self):
         self.assertTrue(self.window.monitor.body_visible)
         self.window.monitor._toggle_body()
