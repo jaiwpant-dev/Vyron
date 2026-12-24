@@ -9,7 +9,7 @@ The core loop is: **understand → plan → permission check → execute →
 verify → report**. VYRON is an agent that does work, not a chatbot that
 only describes work.
 
-## Current status: Alpha 0.5.1 (websites and web search)
+## Current status: Alpha 0.6 (browser operation)
 
 Implemented and tested:
 
@@ -53,6 +53,22 @@ Implemented and tested:
   `youtube par lofi music search karo`, or `<query> search karo`
   (Google). The query is length-capped and URL-encoded into a fixed
   search template, so it can never change the destination host.
+- Browser operation tools (Alpha 0.6): VYRON drives your installed
+  Chrome (Edge as fallback) through Playwright in a visible window,
+  with a persistent profile under your user data folder
+  (`%LOCALAPPDATA%\VYRON\browser-profile` on Windows) so your own
+  logins persist between runs. `arijit singh song play karo` searches
+  YouTube and plays the first real video result (skipping ads and
+  Shorts) and reports the video title; `python tutorial ka pehla
+  result kholo` opens the first Google result; `page par kya hai`
+  reads the title and visible text of the page open in VYRON's
+  browser into the Response panel. Page text stays on this computer:
+  it is never sent to the brain and is not written to task history.
+  There are deliberately no create, submit, send, login or password
+  actions yet; those arrive later behind explicit confirmation, and
+  VYRON never fills in credentials - if a site asks for a login, you
+  log in yourself once in the visible window. Plain `search karo`
+  still only lists results, exactly as before.
 - System information tool (Alpha 0.5, read-only): current time and
   date, battery level/charging state, OS, CPU, RAM and disk summary,
   using only the Python standard library. Anything that cannot be
@@ -82,10 +98,12 @@ Implemented and tested:
 
 Not implemented yet (planned, in order):
 
-- Alpha 0.6: push-to-talk voice (Groq Whisper speech-to-text, Piper local
-  text-to-speech). File/clipboard/window tools behind permission tiers
-  follow in a later phase.
-- Alpha 0.7: local "VYRON!" wake word and authorised-speaker checks.
+- Next: confirmation-gated browser actions (creating, sending,
+  submitting) only after explicit user confirmation.
+- Then: push-to-talk voice (Groq Whisper speech-to-text, Piper local
+  text-to-speech), followed by the local "VYRON!" wake word and
+  authorised-speaker checks. File/clipboard/window tools behind
+  permission tiers follow in a later phase.
 - V1.0: hardening, packaging, and full acceptance testing on Windows.
 
 VYRON is **free-first**: no paid API is required. Known commands are
@@ -205,6 +223,8 @@ Type any of these into the command box:
 - `downloads kholo`
 - `battery kitni hai`
 - `time kya hai`
+- `arijit singh song play karo`
+- `page par kya hai`
 - With the brain enabled: `bhai calculator khol de aur status bhi bata`,
   or `downloads khol ke battery bhi bata`
 
@@ -245,6 +265,33 @@ you open it.
 5. Type `google par python search karo`: Google results open.
 6. Type `spotify kholo`: VYRON still declines honestly.
 
+### Alpha 0.6 exit test
+
+One-time setup after `git pull` (browser control needs the Playwright
+package; it drives your installed Chrome or Edge, so there is no
+browser download and no `playwright install` step):
+
+```powershell
+pip install -r requirements.txt
+```
+
+1. Start VYRON with Fn+F5. The window title shows `VYRON 0.6.0-alpha`.
+2. Type `arijit singh song play karo`: a visible Chrome window opens,
+   YouTube search runs, and the first video starts playing. The
+   Response panel says "Done — checked" and names the video.
+3. Type `page par kya hai`: the Response panel shows the current
+   page title and its visible text.
+4. Type `python tutorial ka pehla result kholo`: the first Google
+   result opens in the same browser window.
+5. Type `youtube par lofi music search karo`: results are listed but
+   nothing plays (plain search behaviour is unchanged).
+6. Type `github par ek repository banao`: VYRON declines honestly -
+   creating things needs a later confirmation phase.
+
+If Playwright is not installed yet, step 2 fails honestly with the
+exact `pip install -r requirements.txt` instruction instead of
+pretending to play.
+
 ## Project layout
 
 ```text
@@ -254,7 +301,7 @@ vyron/
   core/              Framework-agnostic core (no Qt imports)
   brain/             Free-first LLM planner (Gemini/Groq adapters)
   tools/             Allowlisted tools and the tool registry
-  voice/             Voice interfaces (implementations in Alpha 0.6/0.7)
+  voice/             Voice interfaces (implementations in a later phase)
   storage/           SQLite history and preferences
   config/            Typed settings and secret loading
 tests/

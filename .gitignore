@@ -29,3 +29,6 @@ logs/
 !.vscode/tasks.json
 .DS_Store
 Thumbs.db
+# Controlled-browser profile (logins/cookies; normally outside repo)
+browser-profile/
+.vyron-browser-profile/

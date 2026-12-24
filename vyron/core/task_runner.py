@@ -175,7 +175,14 @@ class TaskRunner:
         task.result_summary = " ".join(summaries) or "Done."
         task.verification_result = self._overall_verification(task)
         task.transition(TaskStatus.COMPLETED)
-        self._emit(EventType.TASK_COMPLETED, task, task.result_summary)
+        # Page text from read_current_page is shown in the Response
+        # panel only; it never enters the event/activity log.
+        completed_message = (
+            "Read the current page."
+            if any(s.tool_name == "read_current_page" for s in task.plan_steps)
+            else task.result_summary
+        )
+        self._emit(EventType.TASK_COMPLETED, task, completed_message)
         self._changed(task)
 
     def _run_step(self, item: _QueuedTask, step: PlanStep) -> str:
@@ -271,7 +278,14 @@ class TaskRunner:
         )
         if result.success:
             step.transition(StepStatus.COMPLETED)
-            self._emit(EventType.STEP_COMPLETED, task, result.output_summary, step)
+            self._emit(
+                EventType.STEP_COMPLETED,
+                task,
+                "Read the current page."
+                if step.tool_name == "read_current_page"
+                else result.output_summary,
+                step,
+            )
             self._changed(task)
             # ABORT lets the current step finish, then cancels the rest.
             return "cancelled" if token.is_cancelled else "ok"

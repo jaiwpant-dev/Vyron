@@ -1,5 +1,6 @@
 """Built-in tools: help, status, open_app, open_folder, system_info,
-open_website, web_search."""
+open_website, web_search, play_youtube, browser_search_open,
+read_current_page."""
 
 from __future__ import annotations
 
@@ -18,6 +19,12 @@ from vyron.tools.browser import (
     OpenWebsiteTool,
     WebSearchTool,
 )
+from vyron.tools.browser_control import (
+    BrowserSearchOpenTool,
+    BrowserSession,
+    PlayYouTubeTool,
+    ReadCurrentPageTool,
+)
 from vyron.tools.system_info import SystemInfoTool
 from vyron.tools.registry import ToolRegistry
 
@@ -33,9 +40,12 @@ HELP_TEXT = (
     "GitHub, ChatGPT, WhatsApp Web, Instagram and LinkedIn (for "
     "example 'youtube kholo', 'chrome mein youtube kholo' or 'gmail "
     "kholo'); search the web (for example 'google par python search "
-    "karo' or 'youtube par lofi music search karo'); and report "
-    "system information ('time kya "
-    "hai', 'battery kitni hai', 'system info'). Natural phrasing "
+    "karo' or 'youtube par lofi music search karo'); play a song or "
+    "video on YouTube ('arijit singh song play karo' or 'play lofi "
+    "music'); open the first Google result ('python tutorial ka "
+    "pehla result kholo'); read the page open in VYRON's browser "
+    "('page par kya hai'); and report system information ('time "
+    "kya hai', 'battery kitni hai', 'system info'). Natural phrasing "
     "works too, for example 'vyron, calculator open karo bhai'."
 )
 
@@ -84,11 +94,12 @@ def build_default_registry(
     folder_adapter: Optional[FolderOpenerAdapter] = None,
     system_info_provider: Optional[Callable[[str], str]] = None,
     browser_adapter: Optional[BrowserAdapter] = None,
+    browser_session: Optional[BrowserSession] = None,
 ) -> ToolRegistry:
-    """Registry with the Alpha 0.5.1 tool set.
+    """Registry with the Alpha 0.6 tool set.
 
     help, status, open_app, open_folder, system_info, open_website,
-    web_search.
+    web_search, play_youtube, browser_search_open, read_current_page.
 
     ``status_provider`` is wired after engine creation (the engine needs
     the registry first); until then status reports a basic line.
@@ -124,4 +135,10 @@ def build_default_registry(
     registry.register(open_website.spec, open_website)
     web_search = WebSearchTool(browser_adapter)
     registry.register(web_search.spec, web_search)
+    play_youtube = PlayYouTubeTool(browser_session)
+    registry.register(play_youtube.spec, play_youtube)
+    search_open = BrowserSearchOpenTool(browser_session)
+    registry.register(search_open.spec, search_open)
+    read_page = ReadCurrentPageTool(browser_session)
+    registry.register(read_page.spec, read_page)
     return registry

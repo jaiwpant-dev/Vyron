@@ -185,7 +185,8 @@ class RegistryValidationTest(unittest.TestCase):
         self.assertEqual(
             names,
             {"help", "status", "open_app", "open_folder", "system_info",
-             "open_website", "web_search"},
+             "open_website", "web_search", "play_youtube",
+             "browser_search_open", "read_current_page"},
         )
         for spec in registry.list_specs():
             self.assertLessEqual(int(spec.risk_tier), 1, spec.name)

@@ -15,7 +15,19 @@ class TaskRepository:
         self._db = db
 
     def save_task(self, task: Task) -> None:
-        """Insert or update a task and its plan steps."""
+        """Insert or update a task and its plan steps.
+
+        Page text from read_current_page is never persisted: it is
+        shown in the Response panel only and stays out of history.
+        """
+        reads_page = any(
+            step.tool_name == "read_current_page" for step in task.plan_steps
+        )
+        stored_summary = (
+            "Read the current page (content not stored)."
+            if reads_page
+            else task.result_summary
+        )
         with self._db.lock:
             conn = self._db.connection
             conn.execute(
@@ -40,7 +52,7 @@ class TaskRepository:
                     task.status.value,
                     task.created_at.isoformat(),
                     task.updated_at.isoformat(),
-                    task.result_summary,
+                    stored_summary,
                     task.verification_result.value,
                 ),
             )
@@ -65,7 +77,9 @@ class TaskRepository:
                         int(step.risk_tier),
                         int(step.requires_confirmation),
                         int(step.cancellable),
-                        step.output_summary,
+                        "Read the current page (content not stored)."
+                        if step.tool_name == "read_current_page"
+                        else step.output_summary,
                         step.error,
                         step.verification.value,
                     ),

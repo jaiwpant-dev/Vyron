@@ -102,6 +102,10 @@ def main(argv: list[str] | None = None) -> int:
     window.show()
     exit_code = app.exec()
     engine.shutdown()
+    # Close the controlled browser cleanly so its profile is saved.
+    from vyron.tools.browser_control import close_default_browser_session
+
+    close_default_browser_session()
     return exit_code
 
 

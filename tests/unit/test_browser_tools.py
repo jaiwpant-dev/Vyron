@@ -104,7 +104,6 @@ class RouterWebsiteTest(unittest.TestCase):
             "youtube aur gmail kholo",
             "chrome aur youtube kholo",
             "calculator mein 2+2 karo",
-            "lofi music chalao",  # no search word: brain's job
         ]:
             self.assertFalse(route(text).matched, text)
 
@@ -118,7 +117,6 @@ class RouterSearchTest(unittest.TestCase):
             ("python dhoondo", "python", "google"),
             ("search python tutorial", "python tutorial", "google"),
             ("youtube par lofi music search karo", "lofi music", "youtube"),
-            ("youtube par lofi music chalao", "lofi music", "youtube"),
             ("youtube mein arijit singh search karo", "arijit singh", "youtube"),
         ]
         for text, query, engine in cases:

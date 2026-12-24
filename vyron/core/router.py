@@ -25,6 +25,11 @@ Supported phrasing (after filler words are stripped):
           (Google). A search/dhoondo word is required.
 - System info: "time kya hai", "kitne baje hain", "battery kitni hai",
           "system info", "date kya hai".
+- Play on YouTube: "play <query>", "<query> play karo/chalao/bajao",
+          "youtube par <query> play karo" (plain "search karo" still
+          only lists results).
+- First Google result: "<query> ka pehla result kholo".
+- Read current page: "page par kya hai", "is page ko padho".
 Only allowlisted app/folder/site IDs can ever be opened.
 """
 
@@ -132,7 +137,7 @@ _HINGLISH_MARKERS = {
     "kholo", "khol", "chalao", "chala", "madad", "stithi", "batao",
     "kya", "haal", "sakte", "bhai", "yaar", "zara", "jara", "mujhe",
     "kitni", "kitna", "baje", "samay", "mera", "meri", "mein",
-    "dhoondo", "dhundo",
+    "dhoondo", "dhundo", "bajao", "padho", "pehla",
 }
 
 _HELP_PHRASES = {
@@ -192,7 +197,10 @@ _REFUSAL = (
     "such as 'downloads kholo' or 'mera documents folder', opening "
     "websites such as 'youtube kholo' or 'chrome mein youtube kholo', "
     "searching such as 'google par python search karo' or 'youtube "
-    "par lofi music search karo', and system "
+    "par lofi music search karo', playing on YouTube such as "
+    "'arijit singh song play karo', opening the first Google result "
+    "such as 'python tutorial ka pehla result kholo', reading the "
+    "current browser page such as 'page par kya hai', and system "
     "information such as 'time kya hai' or 'battery kitni hai'."
 )
 
@@ -277,6 +285,100 @@ def _search_route(words: list[str], language: str) -> RouteResult | None:
     )
 
 
+_PLAY_WORDS = {"play", "bajao", "baja"}
+
+_READ_PAGE_PHRASES = {
+    ("page", "par", "kya", "hai"),
+    ("page", "pe", "kya", "hai"),
+    ("page", "par", "kya", "likha", "hai"),
+    ("is", "page", "ko", "padho"),
+    ("is", "page", "padho"),
+    ("page", "ko", "padho"),
+    ("page", "padho"),
+    ("current", "page", "padho"),
+    ("read", "page"),
+    ("read", "current", "page"),
+    ("read", "the", "page"),
+}
+
+
+def _play_route(words: list[str], language: str) -> RouteResult | None:
+    """Play on YouTube: explicit play/bajao, or chalao with a query.
+
+    "youtube chalao" / "notepad chalao" stay open commands (the query
+    would be a bare target name); "lofi music chalao" plays. Plain
+    "search karo" is handled by _search_route and only lists results.
+    """
+    if "aur" in words or "and" in words:
+        return None
+    if "search" in words:
+        return None  # "search karke play karo" is the brain's job
+    has_play = any(w in _PLAY_WORDS for w in words)
+    has_chalao = any(w in ("chalao", "chala") for w in words)
+    if not has_play and not has_chalao:
+        return None
+    query_words = [
+        w for w in words
+        if w not in _PLAY_WORDS and w not in ("chalao", "chala")
+    ]
+    # Drop a leading site/browser prefix: "youtube par", "chrome mein".
+    while len(query_words) >= 2 and query_words[0] in (
+        "youtube", "google", "chrome", "browser",
+    ) and query_words[1] in _IN_WORDS:
+        query_words = query_words[2:]
+    query = _clean_query(query_words)
+    if not query or len(query) > _MAX_QUERY_LENGTH:
+        return None
+    if tuple(query.split()) in _TARGET_PHRASES:
+        return None  # bare app/site/folder name: an open command
+    if any(w in _OPEN_VERBS for w in query.split()):
+        return None
+    return RouteResult(
+        matched=True,
+        intent="play_youtube",
+        tool_name="play_youtube",
+        arguments={"query": query},
+        description=f"Play '{query}' on YouTube",
+        language=language,
+    )
+
+
+def _first_result_route(
+    words: list[str], language: str
+) -> RouteResult | None:
+    """ "python tutorial ka pehla result kholo" -> open first result."""
+    if "aur" in words or "and" in words:
+        return None
+    marker = None
+    for phrase in (("pehla", "result"), ("first", "result")):
+        for i in range(len(words) - 1):
+            if tuple(words[i:i + 2]) == phrase:
+                marker = i
+                break
+        if marker is not None:
+            break
+    if marker is None:
+        return None
+    query_words = words[:marker]
+    while len(query_words) >= 2 and query_words[0] in (
+        "google", "chrome", "browser",
+    ) and query_words[1] in _IN_WORDS:
+        query_words = query_words[2:]
+    query = _clean_query(
+        [w for w in query_words if w not in ("ka", "ki", "ke")]
+    )
+    if not query or len(query) > _MAX_QUERY_LENGTH:
+        return None
+    return RouteResult(
+        matched=True,
+        intent="browser_search_open",
+        tool_name="browser_search_open",
+        arguments={"query": query, "engine": "google"},
+        description=f"Open the first Google result for '{query}'",
+        language=language,
+    )
+
+
 def _browser_site_route(
     content: tuple[str, ...], language: str
 ) -> RouteResult | None:
@@ -357,6 +459,23 @@ def route(text: str) -> RouteResult:
             description="Report system information",
             language=language,
         )
+
+    if content in _READ_PAGE_PHRASES:
+        return RouteResult(
+            matched=True,
+            intent="read_current_page",
+            tool_name="read_current_page",
+            description="Read the current browser page",
+            language=language,
+        )
+
+    played = _play_route(words, language)
+    if played is not None:
+        return played
+
+    first_result = _first_result_route(words, language)
+    if first_result is not None:
+        return first_result
 
     searched = _search_route(words, language)
     if searched is not None:
