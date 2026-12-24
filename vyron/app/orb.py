@@ -1,8 +1,10 @@
 """Orb widget: communicates session state, not decoration.
 
-Alpha 0.4: after a task finishes the orb keeps showing the outcome
-(DONE / ERROR / STOPPED, colour-coded) until the next task starts, so
-the result is visible at a glance instead of flashing past.
+Alpha 0.10: a clean glowing ring indicator. Standby is quiet slate,
+active states use the one teal accent, and a finished task keeps its
+semantic outcome colour (done / error / stopped) until the next task
+starts. The state itself is always also shown as text next to the orb,
+so colour is never the only signal.
 """
 
 from __future__ import annotations
@@ -24,7 +26,7 @@ class OrbWidget(QWidget):
         super().__init__(parent)
         self._state = SessionState.STANDBY
         self._outcome: Optional[str] = None
-        self.setMinimumSize(THEME.orb_size, THEME.orb_size)
+        self.setFixedSize(THEME.orb_size, THEME.orb_size)
         self.setToolTip("VYRON state: standby")
 
     @property
@@ -61,17 +63,34 @@ class OrbWidget(QWidget):
             colour = QColor(THEME.orb_outcome_colours[self._outcome])
         else:
             colour = QColor(THEME.orb_colours[self._state])
-        side = min(self.width(), self.height()) - 16
-        x = (self.width() - side) / 2
-        y = (self.height() - side) / 2
-        ring = QColor(colour)
-        ring.setAlpha(70)
-        painter.setPen(QPen(ring, 6))
+        side = min(self.width(), self.height())
+        centre = side / 2
+
+        # Soft outer glow: two translucent rings, subtle not flashy.
+        for inset, alpha in ((2, 28), (5, 52)):
+            glow = QColor(colour)
+            glow.setAlpha(alpha)
+            painter.setPen(QPen(glow, 3))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawEllipse(
+                inset, inset, side - 2 * inset, side - 2 * inset
+            )
+
+        # Dark core disc with a crisp coloured ring.
+        core_inset = 9
+        painter.setPen(QPen(colour, 2))
+        painter.setBrush(QColor(THEME.orb_core))
+        painter.drawEllipse(
+            core_inset,
+            core_inset,
+            side - 2 * core_inset,
+            side - 2 * core_inset,
+        )
+
+        # Centre dot in the state colour.
+        dot = max(8, side // 6)
+        painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(colour)
-        painter.drawEllipse(int(x), int(y), int(side), int(side))
-        painter.setPen(QColor(THEME.orb_text))
-        painter.drawText(
-            self.rect(),
-            Qt.AlignmentFlag.AlignCenter,
-            self.display_text,
+        painter.drawEllipse(
+            int(centre - dot / 2), int(centre - dot / 2), dot, dot
         )

@@ -35,27 +35,42 @@ class FloatingWidget(QWidget):
         self.setWindowFlags(
             Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.Tool
         )
+        self.setMinimumSize(340, 176)
+        self.resize(360, 192)
         self.orb = OrbWidget()
-        self.orb.setMinimumSize(THEME.orb_size_compact, THEME.orb_size_compact)
+        self.orb.setFixedSize(THEME.orb_size_compact, THEME.orb_size_compact)
         self._state_label = QLabel("Standby")
         self._state_label.setObjectName("stateLabel")
         self._state_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._state_label.setFixedHeight(28)
         self.input = QLineEdit()
-        self.input.setPlaceholderText("Type a command, e.g. 'calculator kholo'")
+        self.input.setPlaceholderText("Type a command…")
+        self.input.setFixedHeight(THEME.button_height)
         self.input.returnPressed.connect(self._submit)
         send = QPushButton("Send")
+        send.setObjectName("sendButton")
+        send.setFixedHeight(THEME.button_height)
         send.clicked.connect(self._submit)
         stop = QPushButton("Stop")
+        stop.setObjectName("stopButton")
+        stop.setFixedHeight(THEME.button_height)
         self.stop_button = stop
         stop.clicked.connect(lambda: self._engine.stop())
 
         row = QHBoxLayout()
-        row.addWidget(self.input)
+        row.setSpacing(THEME.spacing_sm)
+        row.addWidget(self.input, stretch=1)
         row.addWidget(send)
         row.addWidget(stop)
         layout = QVBoxLayout(self)
-        layout.addWidget(self.orb)
-        layout.addWidget(self._state_label)
+        layout.setContentsMargins(
+            THEME.spacing_lg, THEME.spacing_md,
+            THEME.spacing_lg, THEME.spacing_md,
+        )
+        layout.setSpacing(THEME.spacing_sm)
+        layout.addWidget(self.orb, alignment=Qt.AlignmentFlag.AlignHCenter)
+        layout.addWidget(self._state_label, alignment=Qt.AlignmentFlag.AlignHCenter)
+        layout.addStretch(1)
         layout.addLayout(row)
 
     def set_state(self, state: SessionState) -> None:

@@ -1,9 +1,11 @@
 """UI theme tokens: every colour, spacing, and radius value lives here.
 
-Calm dark slate, one accent colour, no decorative gradients. Alpha 0.4
-adds Response panel / Execution Monitor styling through the same token
-system: widgets read from ``THEME`` (or object-name rules below) and
-never hard-code colours or spacing.
+Alpha 0.10 polish: calm dark slate, one teal accent, semantic colours
+only where they carry meaning (warning / danger / success). No
+decorative gradients, no rainbow. Widgets read from ``THEME`` (or the
+object-name rules below) and never hard-code colours or spacing, so
+proportions stay consistent across the dashboard, the panels, and the
+floating assistant.
 """
 
 from __future__ import annotations
@@ -15,65 +17,114 @@ from vyron.core.models import SessionState
 
 @dataclass(frozen=True)
 class Theme:
-    # Surfaces and text
-    background: str = "#0b1220"
-    surface: str = "#111a2e"
-    surface_muted: str = "#16223c"
-    text: str = "#e6edf7"
-    text_muted: str = "#93a4bd"
-    border: str = "#24334f"
+    # Surfaces and text (dark slate, gently layered)
+    background: str = "#0c1220"
+    surface: str = "#121c30"
+    surface_muted: str = "#182642"
+    surface_hover: str = "#1e2f4f"
+    text: str = "#e8eef7"
+    text_muted: str = "#96a6bf"
+    border: str = "#26365a"
 
-    # Accents and semantic colours
+    # One accent; semantic colours only for meaning
     accent: str = "#2dd4bf"
     accent_deep: str = "#0f766e"
-    on_accent: str = "#04211d"
-    warning: str = "#f59e0b"
+    accent_deep_hover: str = "#12836f"
+    accent_soft: str = "#103b38"
+    on_accent: str = "#eafffa"
+    warning: str = "#f0b429"
     danger: str = "#f87171"
     success: str = "#34d399"
 
-    # Orb state colours: one accent for every active state (the state is
-    # also shown as text); only STOPPED uses the semantic danger colour.
+    # Orb state colours: standby is quiet slate, every active state is
+    # the one accent (the state is also shown as text); only STOPPED
+    # uses a semantic colour.
     orb_colours: dict[SessionState, str] = field(
         default_factory=lambda: {
-            SessionState.STANDBY: "#2dd4bf",
+            SessionState.STANDBY: "#7d8fa8",
             SessionState.LISTENING: "#2dd4bf",
-            SessionState.THINKING: "#2dd4bf",
+            SessionState.THINKING: "#5eead4",
             SessionState.EXECUTING: "#2dd4bf",
             SessionState.REPORTING: "#2dd4bf",
-            SessionState.STOPPED: "#f87171",
+            SessionState.STOPPED: "#f0b429",
         }
     )
-    # Orb outcome colours after a task finishes (Alpha 0.4): the orb and
-    # state label keep showing Done / Error / Stopped until the next task.
+    # Orb outcome colours after a task finishes: the orb and state
+    # label keep showing Done / Error / Stopped until the next task.
     orb_outcome_colours: dict[str, str] = field(
         default_factory=lambda: {
             "done": "#34d399",
             "error": "#f87171",
-            "stopped": "#f59e0b",
+            "stopped": "#f0b429",
         }
     )
-    orb_text: str = "#0b1220"
+    orb_core: str = "#16223c"
 
-    # Spacing and shape (pixels)
+    # Spacing and shape (pixels) - one scale used everywhere
     spacing_xs: int = 4
     spacing_sm: int = 8
     spacing_md: int = 12
     spacing_lg: int = 16
-    radius_sm: int = 6
-    radius_md: int = 10
-    orb_size: int = 96
-    orb_size_compact: int = 64
+    spacing_xl: int = 24
+    radius_sm: int = 8
+    radius_md: int = 12
+    orb_size: int = 56
+    orb_size_compact: int = 48
+    control_height: int = 40
+    button_height: int = 36
+    button_height_small: int = 32
+    button_min_width: int = 112
 
     # Type scale (points)
-    font_body_pt: int = 11
+    font_title_pt: int = 17
     font_headline_pt: int = 15
+    font_body_pt: int = 11
+    font_small_pt: int = 10
     font_section_pt: int = 9
 
     def stylesheet(self) -> str:
         """Application stylesheet built purely from tokens."""
         return f"""
-        QMainWindow, QWidget {{ background: {self.background}; color: {self.text}; }}
-        QLineEdit, QListWidget, QPlainTextEdit {{
+        QMainWindow, QWidget {{
+            background: {self.background};
+            color: {self.text};
+            font-family: "Segoe UI", "Noto Sans", sans-serif;
+            font-size: {self.font_body_pt}pt;
+        }}
+        QLabel {{ background: transparent; color: {self.text}; }}
+        #appTitle {{
+            font-size: {self.font_title_pt}pt;
+            font-weight: bold;
+            letter-spacing: 2px;
+        }}
+        #versionLabel {{ color: {self.text_muted}; font-size: {self.font_small_pt}pt; }}
+        #stateLabel {{
+            color: {self.accent};
+            background: {self.surface};
+            border: 1px solid {self.border};
+            border-radius: 14px;
+            padding: {self.spacing_xs}px {self.spacing_md}px;
+            font-size: {self.font_small_pt}pt;
+            font-weight: bold;
+        }}
+        #sectionTitle {{
+            color: {self.text_muted};
+            font-size: {self.font_section_pt}pt;
+            font-weight: bold;
+            letter-spacing: 1px;
+        }}
+
+        QLineEdit {{
+            background: {self.surface};
+            color: {self.text};
+            border: 1px solid {self.border};
+            border-radius: {self.radius_sm}px;
+            padding: {self.spacing_sm}px {self.spacing_md}px;
+            font-size: {self.font_body_pt}pt;
+            selection-background-color: {self.accent_deep};
+        }}
+        QLineEdit:focus {{ border: 1px solid {self.accent}; }}
+        QListWidget, QPlainTextEdit {{
             background: {self.surface};
             color: {self.text};
             border: 1px solid {self.border};
@@ -81,29 +132,98 @@ class Theme:
             padding: {self.spacing_xs}px {self.spacing_sm}px;
             font-size: {self.font_body_pt}pt;
         }}
+        QListWidget::item {{ padding: 3px {self.spacing_xs}px; }}
+        QListWidget::item:selected {{ background: transparent; color: {self.text}; }}
+        QScrollBar:vertical {{
+            background: transparent; width: 10px; margin: 2px;
+        }}
+        QScrollBar::handle:vertical {{
+            background: {self.border}; border-radius: 5px; min-height: 28px;
+        }}
+        QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
+            height: 0; background: transparent;
+        }}
+
+        /* Buttons: secondary by default, primary/danger by object name */
         QPushButton {{
             background: {self.surface_muted};
             color: {self.text};
             border: 1px solid {self.border};
             border-radius: {self.radius_sm}px;
             padding: {self.spacing_xs}px {self.spacing_md}px;
+            font-size: {self.font_body_pt}pt;
         }}
-        QPushButton:hover {{ border-color: {self.accent}; }}
-        QPushButton:disabled {{ color: {self.text_muted}; }}
-        QLabel {{ color: {self.text}; }}
-        #sectionTitle {{
+        QPushButton:hover {{ background: {self.surface_hover}; border-color: {self.accent_deep}; }}
+        QPushButton:pressed {{ background: {self.surface}; }}
+        QPushButton:focus {{ border: 1px solid {self.accent}; outline: none; }}
+        QPushButton:disabled {{
+            background: {self.surface};
             color: {self.text_muted};
-            font-size: {self.font_section_pt}pt;
-            font-weight: bold;
-            letter-spacing: 1px;
+            border-color: {self.border};
         }}
-        #responsePanel {{
+        #sendButton, #confirmButton {{
+            background: {self.accent_deep};
+            color: {self.on_accent};
+            border: 1px solid {self.accent_deep};
+            font-weight: bold;
+        }}
+        #sendButton:hover, #confirmButton:hover {{
+            background: {self.accent_deep_hover};
+            border-color: {self.accent};
+        }}
+        #sendButton:pressed, #confirmButton:pressed {{ background: {self.accent_soft}; }}
+        #sendButton:disabled, #confirmButton:disabled {{
+            background: {self.surface};
+            color: {self.text_muted};
+            border-color: {self.border};
+        }}
+        #micButton {{ border: 1px solid {self.accent_deep}; font-weight: bold; }}
+        #micButton:hover {{ border-color: {self.accent}; }}
+        #micButton[listening="true"] {{
+            background: {self.accent_soft};
+            border: 1px solid {self.accent};
+            color: {self.accent};
+        }}
+        #stopButton {{
+            border: 1px solid {self.warning};
+            color: {self.warning};
+            font-weight: bold;
+        }}
+        #stopButton:hover {{ background: {self.surface_hover}; border-color: {self.warning}; }}
+        #abortButton, #cancelButton {{
+            border: 1px solid {self.danger};
+            color: {self.danger};
+            font-weight: bold;
+        }}
+        #abortButton:hover, #cancelButton:hover {{
+            background: {self.surface_hover}; border-color: {self.danger};
+        }}
+        #stopButton:disabled, #abortButton:disabled, #cancelButton:disabled {{
+            background: {self.surface};
+            border-color: {self.border};
+            color: {self.text_muted};
+        }}
+        #collapseToggle {{
+            background: transparent;
+            border: none;
+            color: {self.text_muted};
+            padding: {self.spacing_xs}px;
+            font-size: {self.font_small_pt}pt;
+            text-align: left;
+        }}
+        #collapseToggle:hover {{ background: transparent; color: {self.text}; }}
+        #collapseToggle:focus {{ border: none; color: {self.accent}; }}
+
+        /* Panels: Response is primary, Monitor secondary, Confirmation
+           stands out with the warning border only while visible. */
+        #responsePanel, #monitorPanel {{
             background: {self.surface};
             border: 1px solid {self.border};
             border-radius: {self.radius_md}px;
-            padding: {self.spacing_md}px;
         }}
-        #responsePanel QLabel {{ background: transparent; }}
+        #responsePanel QLabel, #monitorPanel QLabel,
+        #confirmationPanel QLabel {{ background: transparent; }}
+        #monitorBody {{ background: transparent; }}
         #responseHeadline {{
             font-size: {self.font_headline_pt}pt;
             font-weight: bold;
@@ -112,65 +232,28 @@ class Theme:
             background: transparent;
             border: none;
             padding: 0;
+            font-size: {self.font_body_pt}pt;
         }}
-        #monitorRequest {{ font-size: {self.font_body_pt}pt; font-weight: bold; }}
-        #monitorMeta {{ color: {self.text_muted}; }}
-        #monitorResult {{ font-weight: bold; }}
-        #stateLabel {{ font-size: {self.font_body_pt}pt; font-weight: bold; }}
-        #stopButton {{
-            border: 1px solid {self.warning};
-            padding: {self.spacing_sm}px {self.spacing_lg}px;
-            font-weight: bold;
-        }}
-        #abortButton {{
-            border: 1px solid {self.danger};
-            padding: {self.spacing_sm}px {self.spacing_lg}px;
-            font-weight: bold;
-        }}
-        #stopButton:disabled, #abortButton:disabled {{
-            border-color: {self.border};
-            color: {self.text_muted};
-        }}
-        #micButton {{
-            border: 1px solid {self.accent_deep};
-            font-weight: bold;
-        }}
-        #micButton[listening="true"] {{
-            background: {self.accent_deep};
-            border: 1px solid {self.accent};
-            color: {self.text};
-        }}
-        #collapseToggle {{
-            background: transparent;
-            border: none;
-            color: {self.text_muted};
-            padding: {self.spacing_xs}px;
-        }}
-        #activityLog {{ color: {self.text_muted}; font-size: 10pt; }}
         #confirmationPanel {{
             background: {self.surface_muted};
             border: 1px solid {self.warning};
             border-radius: {self.radius_md}px;
-            padding: {self.spacing_md}px;
         }}
-        #confirmationPanel QLabel {{ background: transparent; }}
         #confirmationSummary {{
             font-size: {self.font_headline_pt}pt;
             font-weight: bold;
         }}
-        #confirmationHint {{ color: {self.text_muted}; }}
-        #confirmButton {{
-            background: {self.accent_deep};
-            color: {self.text};
-            border: 1px solid {self.accent};
-            padding: {self.spacing_sm}px {self.spacing_lg}px;
-            font-weight: bold;
+        #confirmationHint {{ color: {self.text_muted}; font-size: {self.font_small_pt}pt; }}
+        #monitorRequest {{ font-size: {self.font_body_pt}pt; font-weight: bold; }}
+        #monitorMeta {{ color: {self.text_muted}; font-size: {self.font_small_pt}pt; }}
+        #monitorResult {{ font-weight: bold; }}
+        #monitorSteps {{
+            background: transparent;
+            border: none;
+            padding: 0;
+            font-size: {self.font_small_pt}pt;
         }}
-        #cancelButton {{
-            border: 1px solid {self.danger};
-            padding: {self.spacing_sm}px {self.spacing_lg}px;
-            font-weight: bold;
-        }}
+        #activityLog {{ color: {self.text_muted}; font-size: {self.font_small_pt}pt; }}
         """
 
 

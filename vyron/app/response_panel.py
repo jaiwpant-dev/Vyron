@@ -10,8 +10,16 @@ core task state via ``vyron.app.view_models``.
 
 from __future__ import annotations
 
-from PySide6.QtWidgets import QFrame, QLabel, QPlainTextEdit, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QFrame,
+    QLabel,
+    QPlainTextEdit,
+    QSizePolicy,
+    QVBoxLayout,
+    QWidget,
+)
 
+from vyron.app.theme import THEME
 from vyron.app.view_models import response_body, response_headline
 from vyron.core.models import Task
 
@@ -31,8 +39,14 @@ class ResponsePanel(QFrame):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("responsePanel")
+        # Primary surface takes leftover space and gives it back first
+        # (e.g. when the confirmation panel appears) instead of
+        # forcing other panels to squeeze or overlap.
+        self.setSizePolicy(
+            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Expanding
+        )
 
-        title = QLabel("VYRON")
+        title = QLabel("RESPONSE")
         title.setObjectName("sectionTitle")
 
         self.headline_label = QLabel(WELCOME_HEADLINE)
@@ -43,9 +57,15 @@ class ResponsePanel(QFrame):
         self.body_edit.setObjectName("responseBody")
         self.body_edit.setReadOnly(True)
         self.body_edit.setPlainText(WELCOME_BODY)
-        self.body_edit.setMinimumHeight(96)
+        self.body_edit.setMinimumHeight(48)  # may shrink when the
+        # confirmation panel needs the room; the text scrolls
 
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(
+            THEME.spacing_lg, THEME.spacing_md,
+            THEME.spacing_lg, THEME.spacing_md,
+        )
+        layout.setSpacing(THEME.spacing_sm)
         layout.addWidget(title)
         layout.addWidget(self.headline_label)
         layout.addWidget(self.body_edit, stretch=1)

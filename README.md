@@ -9,9 +9,23 @@ The core loop is: **understand → plan → permission check → execute →
 verify → report**. VYRON is an agent that does work, not a chatbot that
 only describes work.
 
-## Current status: Alpha 0.9 (message sending with confirmation)
+## Current status: Alpha 0.10 (calm premium UI polish)
 
 Implemented and tested:
+
+- Calm premium UI polish (Alpha 0.10): a single-column dashboard with
+  a clear header (state orb, title, version, and state pill), a tidy
+  command row and voice-controls row, the Response panel as the
+  primary surface, a prominent confirmation panel when an action
+  needs approval, a compact secondary Execution Monitor, and a
+  collapsed activity log. One teal accent on calm dark slate,
+  consistent spacing and type scale from shared theme tokens, a clean
+  glowing orb whose colour shows standby / listening / thinking /
+  executing / done / error / stopped, and a clear
+  primary / secondary / danger button hierarchy with visible hover,
+  pressed, disabled, and keyboard-focus states. The floating
+  assistant uses the same styling and state. Layout and styling only;
+  no behaviour changes.
 
 - Framework-agnostic Python core: task/plan model, typed events and event
   bus, session and task state machines, permission tiers, and separate

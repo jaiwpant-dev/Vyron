@@ -12,6 +12,13 @@ through the same engine path as typed text, and a short reply summary
 is spoken with the built-in Windows voices unless muted. Everything
 renders from the core event stream; the UI never blocks on tool
 execution or voice work.
+
+Alpha 0.10 is a layout-only polish: one calm column (header with orb,
+title, state pill and version; command row; tidy voice-controls row;
+primary Response panel; prominent confirmation panel when visible;
+secondary Execution Monitor; collapsed activity log), consistent
+spacing from the theme tokens, and a clear button hierarchy. No
+behaviour changes.
 """
 
 from __future__ import annotations
@@ -36,6 +43,7 @@ from vyron.app.floating_widget import FloatingWidget
 from vyron.app.orb import OrbWidget
 from vyron.app.qt_adapter import QtEventAdapter
 from vyron.app.response_panel import ResponsePanel
+from vyron.app.theme import THEME
 from vyron.app.view_models import (
     outcome_kind,
     outcome_label,
@@ -80,21 +88,32 @@ class MainWindow(QMainWindow):
         self._voice = voice_controller or build_default_voice_controller()
         self._current_task_id: str | None = None
         self.setWindowTitle(f"VYRON {__version__}")
-        self.resize(960, 640)
+        self.setMinimumSize(720, 700)
+        self.resize(880, 740)
 
         self.orb = OrbWidget()
         self._state_label = QLabel("Standby")
         self._state_label.setObjectName("stateLabel")
         self._state_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        title_label = QLabel("VYRON")
+        title_label.setObjectName("appTitle")
+        version_label = QLabel(f"Version {__version__}")
+        version_label.setObjectName("versionLabel")
         self.input = QLineEdit()
         self.input.setPlaceholderText(
-            "Type a command, or press Speak (F9): help, status, "
-            "calculator kholo, mujhe kuch likhna hai"
+            "Type a command — help, status, calculator kholo, "
+            "mujhe kuch likhna hai"
         )
+        self.input.setFixedHeight(THEME.control_height)
         self.input.returnPressed.connect(self._submit)
         send = QPushButton("Send")
+        send.setObjectName("sendButton")
+        send.setFixedHeight(THEME.control_height)
+        send.setMinimumWidth(88)
         send.clicked.connect(self._submit)
-        self.mic_button = QPushButton(f"🎙  Speak ({MIC_SHORTCUT})")
+        self.mic_button = QPushButton(f"Speak ({MIC_SHORTCUT})")
+        self.mic_button.setFixedHeight(THEME.control_height)
+        self.mic_button.setMinimumWidth(118)
         self.mic_button.setObjectName("micButton")
         self.mic_button.setToolTip(
             "Push-to-talk: click (or press F9), speak your command, "
@@ -108,6 +127,7 @@ class MainWindow(QMainWindow):
         self._mic_shortcut.activated.connect(self._toggle_voice)
 
         floating_button = QPushButton("Floating assistant")
+        floating_button.setFixedHeight(THEME.button_height_small)
         floating_button.clicked.connect(self._toggle_floating)
         self.mute_button = QPushButton()
         self.mute_button.setObjectName("muteButton")
@@ -115,10 +135,12 @@ class MainWindow(QMainWindow):
             "Turn spoken replies on or off. The full reply always "
             "appears in the Response panel."
         )
+        self.mute_button.setFixedHeight(THEME.button_height_small)
         self.mute_button.clicked.connect(self._toggle_mute)
         self._refresh_mute_button()
         stop_speaking_button = QPushButton("Stop speaking")
         stop_speaking_button.setObjectName("stopSpeakingButton")
+        stop_speaking_button.setFixedHeight(THEME.button_height_small)
         stop_speaking_button.clicked.connect(self._voice.stop_speaking)
 
         self.response = ResponsePanel()
@@ -131,36 +153,63 @@ class MainWindow(QMainWindow):
         # Activity log: secondary detail, collapsed by default.
         self._log = QListWidget()
         self._log.setObjectName("activityLog")
-        self._log.setMaximumHeight(140)
+        self._log.setMaximumHeight(120)
         self._log.setVisible(False)
         self._log_toggle = QPushButton("Activity log  ▸")
+        self._log_toggle.setFixedHeight(THEME.button_height_small)
         self._log_toggle.setObjectName("collapseToggle")
         self._log_toggle.clicked.connect(self._toggle_log)
 
-        left = QVBoxLayout()
-        left.addWidget(self.orb)
-        left.addWidget(self._state_label)
-        left.addWidget(floating_button)
-        left.addWidget(self.mute_button)
-        left.addWidget(stop_speaking_button)
-        left.addStretch(1)
+        # Header: orb, title + version, state pill on the right.
+        title_column = QVBoxLayout()
+        title_column.setSpacing(0)
+        title_column.addWidget(title_label)
+        title_column.addWidget(version_label)
+        header = QHBoxLayout()
+        header.setSpacing(THEME.spacing_md)
+        header.addWidget(self.orb)
+        header.addLayout(title_column)
+        header.addStretch(1)
+        header.addWidget(
+            self._state_label, alignment=Qt.AlignmentFlag.AlignVCenter
+        )
 
         command_row = QHBoxLayout()
+        command_row.setSpacing(THEME.spacing_sm)
         command_row.addWidget(self.input, stretch=1)
         command_row.addWidget(self.mic_button)
         command_row.addWidget(send)
 
-        right = QVBoxLayout()
-        right.addLayout(command_row)
-        right.addWidget(self.response, stretch=1)
-        right.addWidget(self.confirmation)
-        right.addWidget(self.monitor)
-        right.addWidget(self._log_toggle)
-        right.addWidget(self._log)
+        # Tidy secondary-controls row: voice on the left, floating
+        # assistant on the right.
+        controls_row = QHBoxLayout()
+        controls_row.setSpacing(THEME.spacing_sm)
+        controls_row.addWidget(self.mute_button)
+        controls_row.addWidget(stop_speaking_button)
+        controls_row.addStretch(1)
+        controls_row.addWidget(floating_button)
 
-        root = QHBoxLayout()
-        root.addLayout(left)
-        root.addLayout(right, stretch=1)
+        log_row = QHBoxLayout()
+        log_row.setContentsMargins(0, 0, 0, 0)
+        log_row.addWidget(self._log_toggle)
+        log_row.addStretch(1)
+
+        root = QVBoxLayout()
+        root.setContentsMargins(
+            THEME.spacing_xl,
+            THEME.spacing_md,
+            THEME.spacing_xl,
+            THEME.spacing_md,
+        )
+        root.setSpacing(THEME.spacing_md)
+        root.addLayout(header)
+        root.addLayout(command_row)
+        root.addLayout(controls_row)
+        root.addWidget(self.response, stretch=1)
+        root.addWidget(self.confirmation)
+        root.addWidget(self.monitor)
+        root.addLayout(log_row)
+        root.addWidget(self._log)
         container = QWidget()
         container.setLayout(root)
         self.setCentralWidget(container)
@@ -217,9 +266,9 @@ class MainWindow(QMainWindow):
 
     def _refresh_mute_button(self) -> None:
         self.mute_button.setText(
-            "🔇  Voice replies: Off"
+            "Voice replies: Off"
             if self._voice.muted
-            else "🔊  Voice replies: On"
+            else "Voice replies: On"
         )
 
     def _on_voice_state(self, state_value: str) -> None:
@@ -228,7 +277,7 @@ class MainWindow(QMainWindow):
             self.orb.set_state(SessionState.LISTENING)
             self._floating.set_state(SessionState.LISTENING)
             self._state_label.setText("Listening…")
-            self.mic_button.setText("■  Stop listening")
+            self.mic_button.setText("Stop listening")
             self.mic_button.setProperty("listening", True)
             self.response.show_message(
                 "Listening…",
@@ -247,7 +296,7 @@ class MainWindow(QMainWindow):
                 "Transcribing…", "Turning your speech into a command."
             )
         else:  # IDLE
-            self.mic_button.setText(f"🎙  Speak ({MIC_SHORTCUT})")
+            self.mic_button.setText(f"Speak ({MIC_SHORTCUT})")
             self.mic_button.setEnabled(True)
             self.mic_button.setProperty("listening", False)
             if self.orb.state is SessionState.LISTENING:

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import (
+    QFrame,
     QHBoxLayout,
     QLabel,
     QListWidget,
@@ -21,6 +22,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from vyron.app.theme import THEME
 from vyron.app.view_models import (
     format_step,
     format_task_header,
@@ -31,9 +33,10 @@ from vyron.core.engine import VyronEngine
 from vyron.core.models import Task
 
 
-class ExecutionMonitor(QWidget):
+class ExecutionMonitor(QFrame):
     def __init__(self, engine: VyronEngine, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        self.setObjectName("monitorPanel")
         self._engine = engine
         self._task: Task | None = None
 
@@ -41,12 +44,8 @@ class ExecutionMonitor(QWidget):
         title.setObjectName("sectionTitle")
         self._toggle = QPushButton("Hide")
         self._toggle.setObjectName("collapseToggle")
+        self._toggle.setFixedHeight(24)
         self._toggle.clicked.connect(self._toggle_body)
-
-        header_row = QHBoxLayout()
-        header_row.addWidget(title)
-        header_row.addStretch(1)
-        header_row.addWidget(self._toggle)
 
         self._header = QLabel("No task yet. Type a command to begin.")
         self._header.setObjectName("monitorRequest")
@@ -56,14 +55,18 @@ class ExecutionMonitor(QWidget):
         self._steps = QListWidget()
         self._steps.setObjectName("monitorSteps")
         self._steps.setSelectionMode(QListWidget.SelectionMode.NoSelection)
-        self._steps.setMaximumHeight(160)
+        self._steps.setMaximumHeight(88)
         self._result = QLabel("")
         self._result.setObjectName("monitorResult")
         self._result.setWordWrap(True)
 
-        self.stop_button = QPushButton("■  Stop")
+        self.stop_button = QPushButton("Stop")
+        self.stop_button.setFixedHeight(THEME.button_height_small)
+        self.stop_button.setMinimumWidth(88)
         self.stop_button.setObjectName("stopButton")
-        self.abort_button = QPushButton("✕  Abort")
+        self.abort_button = QPushButton("Abort")
+        self.abort_button.setFixedHeight(THEME.button_height_small)
+        self.abort_button.setMinimumWidth(88)
         self.abort_button.setObjectName("abortButton")
         self.stop_button.setToolTip(
             "Interrupt the current step and speech, then return to standby."
@@ -76,20 +79,38 @@ class ExecutionMonitor(QWidget):
         self.stop_button.setEnabled(False)
         self.abort_button.setEnabled(False)
 
-        buttons = QHBoxLayout()
-        buttons.addWidget(self.stop_button)
-        buttons.addWidget(self.abort_button)
+        # Stop/Abort live in the monitor header row: always reachable
+        # (even when the body is collapsed) without a tall button slab.
+        header_row = QHBoxLayout()
+        header_row.setSpacing(THEME.spacing_sm)
+        header_row.addWidget(title)
+        header_row.addStretch(1)
+        header_row.addWidget(self.stop_button)
+        header_row.addWidget(self.abort_button)
+        header_row.addWidget(self._toggle)
+
+        # Empty detail rows stay hidden so the idle monitor is compact
+        # instead of a tall empty box (view-only; task state unchanged).
+        self._meta.setVisible(False)
+        self._steps.setVisible(False)
+        self._result.setVisible(False)
 
         self._body = QWidget()
+        self._body.setObjectName("monitorBody")
         body_layout = QVBoxLayout(self._body)
         body_layout.setContentsMargins(0, 0, 0, 0)
+        body_layout.setSpacing(THEME.spacing_sm)
         body_layout.addWidget(self._header)
         body_layout.addWidget(self._meta)
         body_layout.addWidget(self._steps)
         body_layout.addWidget(self._result)
-        body_layout.addLayout(buttons)
 
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(
+            THEME.spacing_lg, THEME.spacing_md,
+            THEME.spacing_lg, THEME.spacing_md,
+        )
+        layout.setSpacing(THEME.spacing_sm)
         layout.addLayout(header_row)
         layout.addWidget(self._body)
 
@@ -119,13 +140,16 @@ class ExecutionMonitor(QWidget):
         if task is None:
             return
         self._header.setText(format_task_header(task))
-        self._meta.setText(monitor_meta_text(task))
+        meta = monitor_meta_text(task)
+        self._meta.setText(meta)
+        self._meta.setVisible(bool(meta))
         self._steps.clear()
         for step in task.plan_steps:
             self._steps.addItem(format_step(step))
-        self._result.setText(
-            outcome_label(task) if task.status.is_terminal else ""
-        )
+        self._steps.setVisible(bool(task.plan_steps))
+        result = outcome_label(task) if task.status.is_terminal else ""
+        self._result.setText(result)
+        self._result.setVisible(bool(result))
         running = not task.status.is_terminal
         self.stop_button.setEnabled(running)
         self.abort_button.setEnabled(running)
