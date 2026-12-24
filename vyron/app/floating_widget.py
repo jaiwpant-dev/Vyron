@@ -46,6 +46,7 @@ class FloatingWidget(QWidget):
         send = QPushButton("Send")
         send.clicked.connect(self._submit)
         stop = QPushButton("Stop")
+        self.stop_button = stop
         stop.clicked.connect(lambda: self._engine.stop())
 
         row = QHBoxLayout()

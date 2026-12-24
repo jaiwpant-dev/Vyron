@@ -104,8 +104,13 @@ def main(argv: list[str] | None = None) -> int:
     from vyron.app.theme import THEME
 
     app.setStyleSheet(THEME.stylesheet())
-    engine = build_engine()
-    window = MainWindow(engine)
+    settings = Settings.from_env()
+    engine = build_engine(settings)
+    from vyron.voice.controller import build_default_voice_controller
+
+    window = MainWindow(
+        engine, voice_controller=build_default_voice_controller(settings)
+    )
     window.show()
     exit_code = app.exec()
     engine.shutdown()

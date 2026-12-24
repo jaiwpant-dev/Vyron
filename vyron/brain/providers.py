@@ -58,7 +58,7 @@ Transport = Callable[[str, dict, bytes, float], bytes]
 # A real application User-Agent is required: Cloudflare in front of
 # api.groq.com blocks urllib's default "Python-urllib/3.x" agent with
 # HTTP 403 error code 1010 (Browser Integrity Check).
-USER_AGENT = "VYRON/0.3 (+https://github.com/jaiwpant-dev/Vyron)"
+USER_AGENT = "VYRON/0.8 (+https://github.com/jaiwpant-dev/Vyron)"
 
 
 def _urllib_transport(url: str, headers: dict, payload: bytes, timeout: float) -> bytes:

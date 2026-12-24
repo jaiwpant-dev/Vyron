@@ -27,6 +27,11 @@ class Settings:
     # Provider order for the brain: comma-separated, e.g. "gemini,groq".
     brain_providers: str = "gemini,groq"
     brain_timeout_seconds: float = 20.0
+    # Push-to-talk voice (Alpha 0.8): Groq Whisper model, spoken
+    # replies on/off by default, and the recording auto-stop limit.
+    stt_model: str = "whisper-large-v3"
+    tts_enabled: bool = True
+    voice_max_seconds: float = 30.0
 
     def __post_init__(self) -> None:
         if self.data_dir is None:
@@ -49,6 +54,10 @@ class Settings:
             timeout = float(os.environ.get("VYRON_BRAIN_TIMEOUT_SECONDS", ""))
         except ValueError:
             timeout = defaults.brain_timeout_seconds
+        try:
+            voice_max = float(os.environ.get("VYRON_VOICE_MAX_SECONDS", ""))
+        except ValueError:
+            voice_max = defaults.voice_max_seconds
         return cls(
             data_dir=Path(data_dir) if data_dir else default_data_dir(),
             history_enabled=os.environ.get("VYRON_HISTORY", "1") != "0",
@@ -59,4 +68,8 @@ class Settings:
             brain_providers=os.environ.get("VYRON_BRAIN_PROVIDERS", "").strip()
             or defaults.brain_providers,
             brain_timeout_seconds=max(1.0, timeout),
+            stt_model=os.environ.get("VYRON_STT_MODEL", "").strip()
+            or defaults.stt_model,
+            tts_enabled=os.environ.get("VYRON_TTS", "1") != "0",
+            voice_max_seconds=min(60.0, max(5.0, voice_max)),
         )

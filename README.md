@@ -1,7 +1,7 @@
 # VYRON
 
-VYRON is a personal desktop-automation agent for Windows. You type (and, in
-later versions, speak) a request in English, Hindi, or Hinglish; VYRON
+VYRON is a personal desktop-automation agent for Windows. You type or
+speak a request in English, Hindi, or Hinglish; VYRON
 understands it, builds a plan, checks permissions, executes through
 approved tools, verifies the outcome, and reports honestly.
 
@@ -9,7 +9,7 @@ The core loop is: **understand → plan → permission check → execute →
 verify → report**. VYRON is an agent that does work, not a chatbot that
 only describes work.
 
-## Current status: Alpha 0.7 (confirmation-gated inside actions)
+## Current status: Alpha 0.8 (push-to-talk voice)
 
 Implemented and tested:
 
@@ -85,6 +85,25 @@ Implemented and tested:
   sending anything, and refuses password fields. Sending messages,
   deleting, changing settings and login/password entry are still
   unavailable.
+- Push-to-talk voice (Alpha 0.8): press the **Speak** button (or
+  **F9** — chosen because Ctrl+Space clashes with input-method and
+  editor shortcuts), say the command, and press again to stop.
+  Recording auto-stops after 30 seconds. Speech is transcribed by
+  Groq Whisper (`whisper-large-v3`, free plan, the same `GROQ_API_KEY`
+  as the Groq brain) with automatic English/Hindi/Hinglish detection,
+  shown in the command box and Execution Monitor, and submitted
+  through exactly the same engine path as typed text — deterministic
+  router first, brain fallback, allowlist and confirmation gates
+  unchanged. A short reply summary is spoken with the built-in
+  Windows voices (fully offline); long help/status text stays on
+  screen. **Voice replies: On/Off** mutes speech, **Stop speaking**
+  and the Execution Monitor Stop/Abort buttons interrupt it. If the
+  microphone, the Groq key, or transcription is unavailable, VYRON
+  says so plainly in the Response panel and typed commands keep
+  working. Privacy: the microphone is open only while you record —
+  there is no standby listening and no wake word yet. The recording
+  is held in memory, sent to Groq only for transcription, and
+  discarded immediately afterwards; nothing is written to disk.
 - System information tool (Alpha 0.5, read-only): current time and
   date, battery level/charging state, OS, CPU, RAM and disk summary,
   using only the Python standard library. Anything that cannot be
@@ -114,10 +133,10 @@ Implemented and tested:
 
 Not implemented yet (planned, in order):
 
-- Next: push-to-talk voice (Groq Whisper speech-to-text, Piper local
-  text-to-speech), followed by the local "VYRON!" wake word and
-  authorised-speaker checks. File/clipboard/window tools behind
-  permission tiers follow in a later phase.
+- Next: the local "VYRON!" wake word and authorised-speaker checks,
+  and Piper local voices for better Hindi pronunciation.
+  File/clipboard/window tools behind permission tiers follow in a
+  later phase.
 - V1.0: hardening, packaging, and full acceptance testing on Windows.
 
 VYRON is **free-first**: no paid API is required. Known commands are
@@ -243,6 +262,8 @@ Type any of these into the command box:
 - `page mein likho hello bhai`
 - With the brain enabled: `bhai calculator khol de aur status bhi bata`,
   or `downloads khol ke battery bhi bata`
+- By voice (needs a Groq key): press **Speak (F9)**, say
+  `calculator kholo`, press **Stop listening**
 
 The reply appears in the Response panel at the top, in plain language.
 Below it, the Execution Monitor shows the plan steps live, the active
@@ -334,6 +355,47 @@ shows `VYRON 0.7.1-alpha`.
 7. Type `github par ek repository banao` (no name): VYRON asks for
    the name instead of inventing one.
 
+### Alpha 0.8 exit test
+
+One-time setup after `git pull` (voice recording needs the
+`sounddevice` package; its Windows wheel bundles PortAudio, so there
+is no separate audio install):
+
+```powershell
+pip install -r requirements.txt
+```
+
+Voice transcription uses your existing Groq key — the same
+`GROQ_API_KEY` as the Groq brain. If you only set up Gemini, add a
+free Groq key with `.venv\Scripts\python.exe -m vyron.setup_brain --groq`
+(see "Groq key" above). Then start VYRON with Fn+F5; the window title
+shows `VYRON 0.8.0-alpha`.
+
+1. Click **🎙 Speak (F9)**. The orb shows LISTENING and the Response
+   panel says "Listening…". Say `calculator kholo`, then click
+   **■ Stop listening**. The transcript appears as the current
+   request, Calculator opens, and VYRON speaks a short summary such
+   as "Done — checked. Started Calculator."
+2. Press **F9**, say `battery kitni hai`, press **F9** again. The
+   battery reply appears and is spoken briefly.
+3. Say a long-reply command by voice, for example `help`: the full
+   help text appears on screen, but only "Done — checked. Details
+   are on screen." is spoken.
+4. Click **🔊 Voice replies: On** to mute, run any command, and
+   confirm nothing is spoken; click again to unmute. While VYRON is
+   speaking, **Stop speaking** (and the monitor **Stop** button)
+   interrupts it immediately.
+5. Start recording and say nothing for 30 seconds: recording stops
+   by itself and VYRON honestly reports that it heard nothing.
+6. Optional degradation check: rename `.env` temporarily, restart,
+   and press **Speak** — VYRON explains that voice needs a Groq key
+   and typed commands still work. Restore `.env` afterwards.
+
+Privacy: audio is sent to Groq only when you use the microphone
+button, is held in memory only, and is discarded after
+transcription. There is no standby listening; the "VYRON!" wake
+word arrives in a later version and will run locally.
+
 ## Project layout
 
 ```text
@@ -343,7 +405,7 @@ vyron/
   core/              Framework-agnostic core (no Qt imports)
   brain/             Free-first LLM planner (Gemini/Groq adapters)
   tools/             Allowlisted tools and the tool registry
-  voice/             Voice interfaces (implementations in a later phase)
+  voice/             Push-to-talk recording, Groq Whisper STT, Windows TTS
   storage/           SQLite history and preferences
   config/            Typed settings and secret loading
 tests/
@@ -366,6 +428,10 @@ Qt, so it is fully testable without a GUI.
   require strong confirmation.
 - Verification before claims: a tool returning without an error is not
   automatically "done". Unchecked results are reported as not verified.
+- Voice is push-to-talk only: the microphone opens solely while
+  recording a command, audio is sent to Groq Whisper only for
+  transcription and discarded immediately, and spoken replies use
+  offline Windows voices. There is no standby listening.
 - Secrets come from environment variables or the local, gitignored
   `.env` file only (see `.env.example`). Keys are never logged, stored
   in the database, shown in the UI, or committed.

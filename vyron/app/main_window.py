@@ -4,13 +4,20 @@ Alpha 0.4 layout: the Response panel (VYRON's latest reply in plain
 language) is the primary surface, the Execution Monitor below it shows
 live plan progress with Stop/Abort, and the Activity log is secondary
 and collapsed by default. Alpha 0.7 adds a confirmation panel with
-Confirm/Cancel for consequential actions. Everything renders from
-the core event stream; the UI never blocks on tool execution.
+Confirm/Cancel for consequential actions. Alpha 0.8 adds push-to-talk
+voice: a Speak button (shortcut F9, chosen because Ctrl+Space clashes
+with input-method and editor shortcuts) toggles recording, the orb and
+state label show Listening/Transcribing, the transcript is submitted
+through the same engine path as typed text, and a short reply summary
+is spoken with the built-in Windows voices unless muted. Everything
+renders from the core event stream; the UI never blocks on tool
+execution or voice work.
 """
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
@@ -29,10 +36,22 @@ from vyron.app.floating_widget import FloatingWidget
 from vyron.app.orb import OrbWidget
 from vyron.app.qt_adapter import QtEventAdapter
 from vyron.app.response_panel import ResponsePanel
-from vyron.app.view_models import outcome_kind, outcome_label, session_state_label
+from vyron.app.view_models import (
+    outcome_kind,
+    outcome_label,
+    response_body,
+    response_headline,
+    session_state_label,
+)
 from vyron.core.engine import VyronEngine
 from vyron.core.events import Event, EventType
 from vyron.core.models import SessionState, Task
+from vyron.voice.controller import (
+    VoiceController,
+    VoiceState,
+    build_default_voice_controller,
+)
+from vyron.voice.tts import spoken_summary
 
 _TERMINAL_EVENTS = {
     EventType.TASK_COMPLETED,
@@ -41,11 +60,24 @@ _TERMINAL_EVENTS = {
     EventType.TASK_ABORTED,
 }
 
+MIC_SHORTCUT = "F9"
+
 
 class MainWindow(QMainWindow):
-    def __init__(self, engine: VyronEngine) -> None:
+    # Voice callbacks arrive on worker threads; these signals marshal
+    # them onto the UI thread.
+    _voice_state_changed = Signal(str)
+    _voice_transcript = Signal(str)
+    _voice_error = Signal(str)
+
+    def __init__(
+        self,
+        engine: VyronEngine,
+        voice_controller: VoiceController | None = None,
+    ) -> None:
         super().__init__()
         self._engine = engine
+        self._voice = voice_controller or build_default_voice_controller()
         self._current_task_id: str | None = None
         self.setWindowTitle(f"VYRON {__version__}")
         self.resize(960, 640)
@@ -56,17 +88,45 @@ class MainWindow(QMainWindow):
         self._state_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.input = QLineEdit()
         self.input.setPlaceholderText(
-            "Type a command: help, status, calculator kholo, mujhe kuch likhna hai"
+            "Type a command, or press Speak (F9): help, status, "
+            "calculator kholo, mujhe kuch likhna hai"
         )
         self.input.returnPressed.connect(self._submit)
         send = QPushButton("Send")
         send.clicked.connect(self._submit)
+        self.mic_button = QPushButton(f"🎙  Speak ({MIC_SHORTCUT})")
+        self.mic_button.setObjectName("micButton")
+        self.mic_button.setToolTip(
+            "Push-to-talk: click (or press F9), speak your command, "
+            "then click again to stop. Recording stops automatically "
+            f"after {int(self._voice.max_seconds)} seconds. Audio is "
+            "sent to Groq Whisper for transcription only while you "
+            "record; there is no standby listening."
+        )
+        self.mic_button.clicked.connect(self._toggle_voice)
+        self._mic_shortcut = QShortcut(QKeySequence(MIC_SHORTCUT), self)
+        self._mic_shortcut.activated.connect(self._toggle_voice)
+
         floating_button = QPushButton("Floating assistant")
         floating_button.clicked.connect(self._toggle_floating)
+        self.mute_button = QPushButton()
+        self.mute_button.setObjectName("muteButton")
+        self.mute_button.setToolTip(
+            "Turn spoken replies on or off. The full reply always "
+            "appears in the Response panel."
+        )
+        self.mute_button.clicked.connect(self._toggle_mute)
+        self._refresh_mute_button()
+        stop_speaking_button = QPushButton("Stop speaking")
+        stop_speaking_button.setObjectName("stopSpeakingButton")
+        stop_speaking_button.clicked.connect(self._voice.stop_speaking)
 
         self.response = ResponsePanel()
         self.confirmation = ConfirmationPanel(engine.confirmation_broker)
         self.monitor = ExecutionMonitor(engine)
+        # The existing Stop/Abort controls also interrupt speech.
+        self.monitor.stop_button.clicked.connect(self._voice.stop_speaking)
+        self.monitor.abort_button.clicked.connect(self._voice.stop_speaking)
 
         # Activity log: secondary detail, collapsed by default.
         self._log = QListWidget()
@@ -81,10 +141,13 @@ class MainWindow(QMainWindow):
         left.addWidget(self.orb)
         left.addWidget(self._state_label)
         left.addWidget(floating_button)
+        left.addWidget(self.mute_button)
+        left.addWidget(stop_speaking_button)
         left.addStretch(1)
 
         command_row = QHBoxLayout()
         command_row.addWidget(self.input, stretch=1)
+        command_row.addWidget(self.mic_button)
         command_row.addWidget(send)
 
         right = QVBoxLayout()
@@ -103,8 +166,18 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(container)
 
         self._floating = FloatingWidget(engine)
+        self._floating.stop_button.clicked.connect(self._voice.stop_speaking)
         self._adapter = QtEventAdapter(engine, self)
         self._adapter.event_received.connect(self._on_event)
+
+        self._voice.on_state_change = (
+            lambda state: self._voice_state_changed.emit(state.value)
+        )
+        self._voice.on_transcript = self._voice_transcript.emit
+        self._voice.on_error = self._voice_error.emit
+        self._voice_state_changed.connect(self._on_voice_state)
+        self._voice_transcript.connect(self._on_transcript)
+        self._voice_error.connect(self._on_voice_error)
         self.input.setFocus()
 
     # -- actions -----------------------------------------------------------
@@ -129,11 +202,86 @@ class MainWindow(QMainWindow):
             "Activity log  ▾" if visible else "Activity log  ▸"
         )
 
+    # -- voice ---------------------------------------------------------------
+
+    @property
+    def voice_controller(self) -> VoiceController:
+        return self._voice
+
+    def _toggle_voice(self) -> None:
+        self._voice.toggle()
+
+    def _toggle_mute(self) -> None:
+        self._voice.set_muted(not self._voice.muted)
+        self._refresh_mute_button()
+
+    def _refresh_mute_button(self) -> None:
+        self.mute_button.setText(
+            "🔇  Voice replies: Off"
+            if self._voice.muted
+            else "🔊  Voice replies: On"
+        )
+
+    def _on_voice_state(self, state_value: str) -> None:
+        state = VoiceState(state_value)
+        if state is VoiceState.RECORDING:
+            self.orb.set_state(SessionState.LISTENING)
+            self._floating.set_state(SessionState.LISTENING)
+            self._state_label.setText("Listening…")
+            self.mic_button.setText("■  Stop listening")
+            self.mic_button.setProperty("listening", True)
+            self.response.show_message(
+                "Listening…",
+                "Speak your command in English, Hindi, or Hinglish, "
+                "then press Stop listening (or F9). Recording stops "
+                f"automatically after {int(self._voice.max_seconds)} "
+                "seconds. The recording is sent to Groq Whisper for "
+                "transcription and then discarded.",
+            )
+        elif state is VoiceState.TRANSCRIBING:
+            self._state_label.setText("Transcribing…")
+            self.mic_button.setText("Transcribing…")
+            self.mic_button.setEnabled(False)
+            self.mic_button.setProperty("listening", False)
+            self.response.show_message(
+                "Transcribing…", "Turning your speech into a command."
+            )
+        else:  # IDLE
+            self.mic_button.setText(f"🎙  Speak ({MIC_SHORTCUT})")
+            self.mic_button.setEnabled(True)
+            self.mic_button.setProperty("listening", False)
+            if self.orb.state is SessionState.LISTENING:
+                self.orb.set_state(SessionState.STANDBY)
+                self._floating.set_state(SessionState.STANDBY)
+                if self.orb.outcome is None:
+                    self._state_label.setText("Standby")
+        # Re-apply the stylesheet so the [listening] property bites.
+        self.mic_button.style().unpolish(self.mic_button)
+        self.mic_button.style().polish(self.mic_button)
+
+    def _on_transcript(self, text: str) -> None:
+        # Show the transcript in the command box, then submit it
+        # through exactly the same path as typed text. The monitor
+        # header keeps it visible as the current request.
+        self.input.setText(text)
+        self._submit()
+
+    def _on_voice_error(self, message: str) -> None:
+        self.response.show_message("Voice input unavailable", message)
+        self._log.addItem(f"Voice: {message}")
+        self._log.scrollToBottom()
+        if self.orb.state is SessionState.LISTENING:
+            self.orb.set_state(SessionState.STANDBY)
+            self._floating.set_state(SessionState.STANDBY)
+            self._state_label.setText("Standby")
+
     # -- events --------------------------------------------------------------
 
     def _on_event(self, event: Event) -> None:
         if event.type is EventType.SESSION_STATE_CHANGED and event.session_state:
-            self._apply_session_state(event.session_state)
+            # While recording, the orb belongs to the listening state.
+            if self._voice.state is not VoiceState.RECORDING:
+                self._apply_session_state(event.session_state)
             return
         if event.message:
             self._log.addItem(event.message)
@@ -147,6 +295,11 @@ class MainWindow(QMainWindow):
                 self.monitor.show_task(task)
                 if event.type in _TERMINAL_EVENTS:
                     self._apply_outcome(task)
+                    self._voice.announce(
+                        spoken_summary(
+                            response_headline(task), response_body(task)
+                        )
+                    )
 
     def _apply_session_state(self, state: SessionState) -> None:
         self.orb.set_state(state)
@@ -179,6 +332,7 @@ class MainWindow(QMainWindow):
         return [self._log.item(i).text() for i in range(self._log.count())]
 
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt naming
+        self._voice.shutdown()
         self._adapter.close()
         self._floating.close()
         super().closeEvent(event)

@@ -54,7 +54,12 @@ HELP_TEXT = (
     "VYRON's browser without sending it ('page mein likho hello'); "
     "and report system information ('time "
     "kya hai', 'battery kitni hai', 'system info'). Natural phrasing "
-    "works too, for example 'vyron, calculator open karo bhai'."
+    "works too, for example 'vyron, calculator open karo bhai'. "
+    "Voice: press the Speak button (or F9), say the command, and "
+    "press it again to stop; I transcribe it with Groq Whisper "
+    "(needs a Groq API key) and run it like a typed command, then "
+    "speak a short reply. Use the voice toggle to mute spoken "
+    "replies. The microphone is only on while you record."
 )
 
 HELP_TEXT_WITH_BRAIN = HELP_TEXT + (
@@ -66,9 +71,10 @@ HELP_TEXT_WITH_BRAIN = HELP_TEXT + (
 )
 
 HELP_TEXT_NO_BRAIN = HELP_TEXT + (
-    " Free-form requests need the brain: add a free Gemini or Groq "
-    "API key with the setup helper (see the README) to enable them. "
-    "Voice arrives in a later version."
+    " Free-form requests and voice input need a free API key: add a "
+    "Gemini or Groq key with the setup helper (see the README). "
+    "Voice transcription specifically uses Groq Whisper, so it "
+    "needs a Groq key."
 )
 
 

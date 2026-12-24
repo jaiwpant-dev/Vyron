@@ -17,9 +17,11 @@ from vyron.core.models import Task
 
 WELCOME_HEADLINE = "Ready"
 WELCOME_BODY = (
-    "Type a command below — for example 'help', 'status', "
-    "'calculator kholo', or a free-form request such as "
-    "'mujhe kuch likhna hai'. My reply will appear here."
+    "Type a command below, or press Speak (F9) and say it — for "
+    "example 'help', 'status', 'calculator kholo', or a free-form "
+    "request such as 'mujhe kuch likhna hai'. My reply will appear "
+    "here, and I will speak a short summary unless voice replies "
+    "are muted."
 )
 
 

@@ -2,3 +2,6 @@ PySide6>=6.7
 # Browser control (Alpha 0.6). Drives installed Chrome/Edge via
 # channel="chrome"/"msedge", so no `playwright install` download needed.
 playwright>=1.49,<2
+# Push-to-talk microphone recording (Alpha 0.8). The Windows wheel
+# bundles PortAudio; raw mode is used, so no NumPy is needed.
+sounddevice>=0.4.7,<0.6

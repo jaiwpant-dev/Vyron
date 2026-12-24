@@ -1,0 +1,120 @@
+"""Microphone recording for push-to-talk voice input (Alpha 0.8).
+
+Recording uses ``sounddevice`` (PortAudio) in raw mode: 16 kHz mono
+16-bit PCM collected in memory and wrapped as WAV bytes. Raw mode
+means no NumPy dependency, and the Windows wheel bundles PortAudio,
+so ``pip install -r requirements.txt`` is the only setup step.
+
+The import is lazy and every failure raises :class:`RecordingError`
+with a plain-language message: a missing package, a missing
+microphone, or a Windows privacy block must never crash VYRON, and
+typed commands keep working regardless. Audio lives only in memory;
+nothing is written to disk.
+"""
+
+from __future__ import annotations
+
+import io
+import threading
+import wave
+from typing import Optional, Protocol
+
+SAMPLE_RATE = 16000  # Whisper's native rate; mono 16-bit PCM.
+
+
+class RecordingError(Exception):
+    """Recording could not start or finish. Message is user-safe."""
+
+
+def pcm_to_wav(pcm: bytes, sample_rate: int = SAMPLE_RATE) -> bytes:
+    """Wrap raw mono 16-bit PCM in a WAV container (in memory)."""
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.setframerate(sample_rate)
+        wav.writeframes(pcm)
+    return buffer.getvalue()
+
+
+class Recorder(Protocol):
+    """Push-to-talk recorder seam (fakes implement this in tests)."""
+
+    @property
+    def is_recording(self) -> bool: ...
+
+    def start(self) -> None:
+        """Begin capturing. Raise RecordingError if unavailable."""
+        ...
+
+    def stop(self) -> bytes:
+        """Stop capturing and return WAV bytes (possibly near-empty)."""
+        ...
+
+
+class SoundDeviceRecorder:
+    """Default recorder backed by sounddevice/PortAudio."""
+
+    def __init__(self, sample_rate: int = SAMPLE_RATE) -> None:
+        self._sample_rate = sample_rate
+        self._stream = None
+        self._chunks: list[bytes] = []
+        self._lock = threading.Lock()
+
+    @property
+    def is_recording(self) -> bool:
+        return self._stream is not None
+
+    @property
+    def recorded_seconds(self) -> float:
+        with self._lock:
+            total = sum(len(chunk) for chunk in self._chunks)
+        return total / (self._sample_rate * 2)  # mono 16-bit
+
+    def _callback(self, indata, frames, time_info, status) -> None:
+        # Runs on PortAudio's thread: copy bytes, never block.
+        with self._lock:
+            self._chunks.append(bytes(indata))
+
+    def start(self) -> None:
+        if self._stream is not None:
+            return
+        try:
+            import sounddevice
+        except Exception:
+            raise RecordingError(
+                "Microphone support is not installed. Run "
+                "'pip install -r requirements.txt' in the VYRON folder, "
+                "then restart VYRON. Typed commands still work."
+            ) from None
+        with self._lock:
+            self._chunks = []
+        try:
+            stream = sounddevice.RawInputStream(
+                samplerate=self._sample_rate,
+                channels=1,
+                dtype="int16",
+                callback=self._callback,
+            )
+            stream.start()
+        except Exception:
+            raise RecordingError(
+                "I could not open the microphone. Check that a "
+                "microphone is connected and that Windows allows "
+                "desktop apps to use it (Settings > Privacy & "
+                "security > Microphone). Typed commands still work."
+            ) from None
+        self._stream = stream
+
+    def stop(self) -> bytes:
+        stream, self._stream = self._stream, None
+        if stream is not None:
+            try:
+                stream.stop()
+                stream.close()
+            except Exception:
+                pass  # Keep whatever audio was captured.
+        with self._lock:
+            pcm = b"".join(self._chunks)
+            self._chunks = []
+        return pcm_to_wav(pcm, self._sample_rate)

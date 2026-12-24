@@ -131,6 +131,15 @@ class Theme:
             border-color: {self.border};
             color: {self.text_muted};
         }}
+        #micButton {{
+            border: 1px solid {self.accent_deep};
+            font-weight: bold;
+        }}
+        #micButton[listening="true"] {{
+            background: {self.accent_deep};
+            border: 1px solid {self.accent};
+            color: {self.text};
+        }}
         #collapseToggle {{
             background: transparent;
             border: none;

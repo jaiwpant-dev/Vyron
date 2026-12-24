@@ -1,22 +1,207 @@
-"""Speech-to-text interface (Alpha 0.5).
+"""Speech-to-text via Groq Whisper (Alpha 0.8, push-to-talk only).
 
-Planned provider: Groq free-tier Whisper with a local faster-whisper
-offline fallback (architecture doc section 8.1). Not implemented yet.
+The recording (WAV bytes, held in memory) is uploaded as a multipart
+form to Groq's OpenAI-compatible transcription endpoint using only
+the standard library, with the same transport seam and User-Agent as
+the brain providers. Cloudflare in front of api.groq.com blocks
+urllib's default agent (HTTP 403, error 1010), so the VYRON
+User-Agent header is required, exactly as for the brain.
+
+No ``language`` field is sent, so Whisper auto-detects English,
+Hindi, and Hinglish (Roman-script Hindi). A short prompt biases
+transcription towards command-style Hinglish spelling.
+
+Privacy: audio is sent to Groq only when the user presses the
+microphone button. There is no standby listening. The API key comes
+from the existing config/.env loader and is used solely in the auth
+header; it never appears in errors or logs.
 """
 
 from __future__ import annotations
 
-from typing import Protocol
+import json
+import urllib.error
+import uuid
+from typing import Optional, Protocol
+
+from vyron.brain.providers import USER_AGENT, Transport, _urllib_transport
+
+GROQ_TRANSCRIPTIONS_URL = "https://api.groq.com/openai/v1/audio/transcriptions"
+DEFAULT_STT_MODEL = "whisper-large-v3"
+_TRANSCRIPTION_PROMPT = (
+    "VYRON desktop commands in English, Hindi, or Hinglish "
+    "(Roman Hindi), for example: calculator kholo, chrome kholo, "
+    "downloads kholo, battery kitni hai, status batao."
+)
+
+
+class SttError(Exception):
+    """Transcription failed. ``user_message`` is safe to show."""
+
+    def __init__(self, kind: str, user_message: str) -> None:
+        self.kind = kind  # not_configured | auth | quota | network |
+        # timeout | http | bad_response | empty
+        self.user_message = user_message
+        super().__init__(f"stt: {kind}")
 
 
 class SpeechToText(Protocol):
-    def transcribe(self, audio: bytes, languages: tuple[str, ...] = ("hi", "en")) -> str:
-        """Transcribe a bounded audio recording to text."""
+    def available(self) -> bool:
+        """True when transcription is configured (key present)."""
+        ...
+
+    def transcribe(self, audio_wav: bytes) -> str:
+        """Transcribe WAV bytes to text, or raise SttError."""
         ...
 
 
-class NotImplementedSpeechToText:
-    """Honest placeholder: raises instead of pretending to listen."""
+def build_multipart(
+    fields: dict[str, str],
+    file_field: str,
+    filename: str,
+    content_type: str,
+    data: bytes,
+    boundary: str,
+) -> bytes:
+    """Build a multipart/form-data body (stdlib only, testable)."""
+    parts: list[bytes] = []
+    for name, value in fields.items():
+        parts.append(
+            (
+                f"--{boundary}\r\n"
+                f'Content-Disposition: form-data; name="{name}"\r\n'
+                f"\r\n{value}\r\n"
+            ).encode("utf-8")
+        )
+    parts.append(
+        (
+            f"--{boundary}\r\n"
+            f'Content-Disposition: form-data; name="{file_field}"; '
+            f'filename="{filename}"\r\n'
+            f"Content-Type: {content_type}\r\n\r\n"
+        ).encode("utf-8")
+        + data
+        + b"\r\n"
+    )
+    parts.append(f"--{boundary}--\r\n".encode("utf-8"))
+    return b"".join(parts)
 
-    def transcribe(self, audio: bytes, languages: tuple[str, ...] = ("hi", "en")) -> str:
-        raise NotImplementedError("Speech-to-text arrives in Alpha 0.5.")
+
+class GroqWhisperSTT:
+    """Groq free-plan Whisper transcription client."""
+
+    def __init__(
+        self,
+        api_key: Optional[str],
+        model: str = DEFAULT_STT_MODEL,
+        timeout_seconds: float = 30.0,
+        transport: Optional[Transport] = None,
+    ) -> None:
+        self._api_key = api_key
+        self.model = model
+        self._timeout = timeout_seconds
+        self._transport = transport or _urllib_transport
+
+    def available(self) -> bool:
+        return bool(self._api_key)
+
+    def transcribe(self, audio_wav: bytes) -> str:
+        if not self._api_key:
+            raise SttError(
+                "not_configured",
+                "Voice input needs a free Groq API key (the same key "
+                "the Groq brain uses). Add one with "
+                "'python -m vyron.setup_brain --groq' and restart "
+                "VYRON. Typed commands still work.",
+            )
+        boundary = f"vyron-{uuid.uuid4().hex}"
+        payload = build_multipart(
+            fields={
+                "model": self.model,
+                "response_format": "json",
+                "temperature": "0",
+                "prompt": _TRANSCRIPTION_PROMPT,
+            },
+            file_field="file",
+            filename="vyron-voice.wav",
+            content_type="audio/wav",
+            data=audio_wav,
+            boundary=boundary,
+        )
+        headers = {
+            "User-Agent": USER_AGENT,
+            "Accept": "application/json",
+            "Content-Type": f"multipart/form-data; boundary={boundary}",
+            "Authorization": f"Bearer {self._api_key}",
+        }
+        try:
+            raw = self._transport(
+                GROQ_TRANSCRIPTIONS_URL, headers, payload, self._timeout
+            )
+        except urllib.error.HTTPError as exc:
+            raise self._map_http_error(exc.code) from None
+        except TimeoutError:
+            raise SttError(
+                "timeout",
+                "Transcription timed out. Check your internet "
+                "connection and try again, or type the command.",
+            ) from None
+        except urllib.error.URLError as exc:
+            kind = "timeout" if isinstance(exc.reason, TimeoutError) else "network"
+            raise SttError(
+                kind,
+                "I could not reach the transcription service. Check "
+                "your internet connection and try again, or type "
+                "the command.",
+            ) from None
+        except OSError:
+            raise SttError(
+                "network",
+                "I could not reach the transcription service. Check "
+                "your internet connection and try again, or type "
+                "the command.",
+            ) from None
+        try:
+            data = json.loads(raw.decode("utf-8"))
+            text = data["text"]
+        except (ValueError, KeyError, TypeError, AttributeError):
+            raise SttError(
+                "bad_response",
+                "The transcription service sent an unexpected reply. "
+                "Please try again, or type the command.",
+            ) from None
+        if not isinstance(text, str):
+            raise SttError(
+                "bad_response",
+                "The transcription service sent an unexpected reply. "
+                "Please try again, or type the command.",
+            )
+        if not text.strip():
+            raise SttError(
+                "empty",
+                "I could not understand that recording. Please try "
+                "again a little closer to the microphone, or type "
+                "the command.",
+            )
+        return text.strip()
+
+    @staticmethod
+    def _map_http_error(code: int) -> SttError:
+        if code in (401, 403):
+            return SttError(
+                "auth",
+                "Groq rejected the API key for transcription. Check "
+                "the GROQ_API_KEY in your .env file (see the README), "
+                "or type the command.",
+            )
+        if code == 429:
+            return SttError(
+                "quota",
+                "The free Groq transcription quota is exhausted for "
+                "now. Please try again later, or type the command.",
+            )
+        return SttError(
+            "http",
+            f"Transcription failed (HTTP {code}). Please try again, "
+            "or type the command.",
+        )
