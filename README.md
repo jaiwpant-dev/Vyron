@@ -9,10 +9,15 @@ The core loop is: **understand → plan → permission check → execute →
 verify → report**. VYRON is an agent that does work, not a chatbot that
 only describes work.
 
-## Current status: Alpha 0.10.1 (final regression and crash-proofing)
+## Current status: Alpha 0.10.2 (hero dashboard and voice readiness)
 
-Alpha 0.10.1 is a hardening release over the Alpha 0.10 calm premium
-UI and the Alpha 0.9 feature set. It adds no new commands. A full
+Alpha 0.10.2 replaces the single-column dashboard with a hero-orb
+layout: a large glowing orb with live state, an unmissable Speak
+button, and a plain voice-readiness line under it that says up front
+whether voice is ready or exactly what to fix (missing Groq key,
+missing microphone support, or no microphone). Suggestion chips run
+common commands in one click. It adds no new commands and keeps the
+Alpha 0.10.1 hardening: A full
 regression pass and crash-proofing audit verified that failures
 degrade honestly instead of crashing: a corrupt or unwritable task
 history database no longer stops startup, unexpected brain-provider
@@ -24,17 +29,15 @@ surface as honest task failures while the app stays alive.
 
 Implemented and tested:
 
-- **Calm premium UI (Alpha 0.10):** a single-column dashboard with a
-  clear header (state orb, title, version, and state pill), a tidy
-  command row and voice-controls row, the Response panel as the
-  primary surface, a prominent confirmation panel when an action
-  needs approval, a compact secondary Execution Monitor, and a
-  collapsed activity log. One teal accent on calm dark slate,
-  consistent spacing and type scale from shared theme tokens, a clean
-  glowing orb whose colour shows standby / listening / thinking /
-  executing / done / error / stopped, and a clear
-  primary / secondary / danger button hierarchy. The floating
-  assistant uses the same styling and state.
+- **Hero dashboard (Alpha 0.10.2):** a large glowing orb panel on
+  the left shows live state (standby / listening / thinking /
+  executing / done / error / stopped) with a gentle pulse while
+  VYRON works, the prominent **Speak (F9)** button, and a
+  voice-readiness line. On the right: a command pill, one-click
+  suggestion chips, the Response panel as the primary surface, a
+  prominent confirmation panel when an action needs approval, a
+  compact Execution Monitor, and a collapsed activity log. One teal
+  accent on calm dark slate; the floating assistant matches.
 - **Framework-agnostic Python core:** task/plan model, typed events
   and event bus, session and task state machines, permission tiers,
   and separate Stop/Abort cancellation semantics. The core never
@@ -154,12 +157,17 @@ In the VS Code terminal, in the project folder:
 
 ```powershell
 git pull
-pip install -r requirements.txt
+.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
-Then start VYRON with **Fn+F5** (the **Run VYRON** launch
-configuration). The window title shows the version, for example
-`VYRON 0.10.1-alpha`. The `pip install` step is needed once whenever
+Install into the project virtual environment exactly as shown:
+installing into a different Python leaves voice and browser support
+missing inside VYRON even though the install "succeeded". Then start
+VYRON with **Fn+F5** (the **Run VYRON** launch configuration). The
+window title shows the version, for example `VYRON 0.10.2-alpha`.
+Under the Speak button, the voice line should read "Voice ready";
+if it does not, it names the exact fix. The install step is needed
+once whenever
 `requirements.txt` changes; it installs PySide6 (UI), Playwright
 (browser control — it drives your installed Chrome/Edge, so there is
 no `playwright install` browser download), and sounddevice
@@ -313,11 +321,13 @@ lowercase names, `GOOGLE_API_KEY` alias, a bare pasted key, even a
   general chat/questions are not available in this version and are
   declined honestly.
 
-## Alpha 0.10.1 exit test
+## Alpha 0.10.2 exit test
 
 One-time after updating: `git pull`, then
-`pip install -r requirements.txt`, then start VYRON with Fn+F5. The
-window title shows `VYRON 0.10.1-alpha`.
+`.venv\Scripts\python.exe -m pip install -r requirements.txt`,
+then start VYRON with Fn+F5. The window title shows
+`VYRON 0.10.2-alpha` and the line under the Speak button reads
+"Voice ready".
 
 1. Type `help`: the full command list appears in the Response panel.
 2. Type `status`: version, tools, and the brain line appear.

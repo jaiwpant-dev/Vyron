@@ -76,6 +76,35 @@ class VoiceController:
     def max_seconds(self) -> float:
         return self._max_seconds
 
+    def voice_status(self) -> tuple[bool, str]:
+        """(ready, plain status line) for the UI; never raises.
+
+        Checked before the user ever clicks, so a missing package,
+        microphone, or Groq key is visible up front instead of
+        looking like voice silently does nothing.
+        """
+        try:
+            if not self._stt.available():
+                return False, (
+                    "Voice not ready: no Groq API key. Fix: run "
+                    "'.venv\\Scripts\\python.exe -m "
+                    "vyron.setup_brain --groq', then restart VYRON."
+                )
+        except Exception:
+            return False, "Voice not ready: transcription check failed."
+        availability = getattr(self._recorder, "availability", None)
+        if callable(availability):
+            try:
+                ready, reason = availability()
+            except Exception:
+                return False, "Voice not ready: microphone check failed."
+            if not ready:
+                return False, f"Voice not ready: {reason}"
+        return True, (
+            "Voice ready - press Speak, say your command, press "
+            "Stop listening."
+        )
+
     def _set_state(self, state: VoiceState) -> None:
         self._state = state
         try:
@@ -113,7 +142,7 @@ class VoiceController:
                 self._fail(
                     "Voice input needs a free Groq API key (the same "
                     "key the Groq brain uses). Add one with "
-                    "'python -m vyron.setup_brain --groq' and restart "
+                    "'.venv\\Scripts\\python.exe -m vyron.setup_brain --groq' and restart "
                     "VYRON. Typed commands still work."
                 )
                 return False

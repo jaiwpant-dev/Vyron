@@ -81,6 +81,30 @@ class SoundDeviceRecorder:
         with self._lock:
             self._chunks.append(chunk)
 
+    def availability(self) -> tuple[bool, str]:
+        """(ready, plain reason) without opening the microphone."""
+        try:
+            import sounddevice
+        except Exception:
+            return False, (
+                "Microphone support is not installed in VYRON's "
+                "Python environment. Fix: run "
+                "'.venv\\Scripts\\python.exe -m pip install -r "
+                "requirements.txt' in the VYRON folder, then restart "
+                "VYRON."
+            )
+        try:
+            device = sounddevice.query_devices(kind="input")
+            if not device or int(device.get("max_input_channels", 0)) < 1:
+                raise ValueError("no input device")
+        except Exception:
+            return False, (
+                "No microphone was found. Connect one and allow "
+                "desktop apps to use it (Settings > Privacy & "
+                "security > Microphone)."
+            )
+        return True, "Microphone ready."
+
     def start(self) -> None:
         if self._stream is not None:
             return
@@ -88,9 +112,12 @@ class SoundDeviceRecorder:
             import sounddevice
         except Exception:
             raise RecordingError(
-                "Microphone support is not installed. Run "
-                "'pip install -r requirements.txt' in the VYRON folder, "
-                "then restart VYRON. Typed commands still work."
+                "Microphone support is not installed in VYRON's "
+                "Python environment (installing into a different "
+                "Python does not count). Fix: run "
+                "'.venv\\Scripts\\python.exe -m pip install -r "
+                "requirements.txt' in the VYRON folder, then restart "
+                "VYRON. Typed commands still work."
             ) from None
         with self._lock:
             self._chunks = []

@@ -18,13 +18,13 @@ from vyron.core.models import SessionState
 @dataclass(frozen=True)
 class Theme:
     # Surfaces and text (dark slate, gently layered)
-    background: str = "#0c1220"
-    surface: str = "#121c30"
-    surface_muted: str = "#182642"
-    surface_hover: str = "#1e2f4f"
+    background: str = "#060b16"
+    surface: str = "#0e1729"
+    surface_muted: str = "#14213c"
+    surface_hover: str = "#1b2c4e"
     text: str = "#e8eef7"
     text_muted: str = "#96a6bf"
-    border: str = "#26365a"
+    border: str = "#22365e"
 
     # One accent; semantic colours only for meaning
     accent: str = "#2dd4bf"
@@ -41,7 +41,7 @@ class Theme:
     # uses a semantic colour.
     orb_colours: dict[SessionState, str] = field(
         default_factory=lambda: {
-            SessionState.STANDBY: "#7d8fa8",
+            SessionState.STANDBY: "#57b3a6",
             SessionState.LISTENING: "#2dd4bf",
             SessionState.THINKING: "#5eead4",
             SessionState.EXECUTING: "#2dd4bf",
@@ -66,18 +66,18 @@ class Theme:
     spacing_md: int = 12
     spacing_lg: int = 16
     spacing_xl: int = 24
-    radius_sm: int = 8
-    radius_md: int = 12
-    orb_size: int = 56
-    orb_size_compact: int = 48
-    control_height: int = 40
+    radius_sm: int = 10
+    radius_md: int = 16
+    orb_size: int = 148
+    orb_size_compact: int = 84
+    control_height: int = 48
     button_height: int = 36
     button_height_small: int = 32
     button_min_width: int = 112
 
     # Type scale (points)
-    font_title_pt: int = 17
-    font_headline_pt: int = 15
+    font_title_pt: int = 20
+    font_headline_pt: int = 17
     font_body_pt: int = 11
     font_small_pt: int = 10
     font_section_pt: int = 9
@@ -254,7 +254,48 @@ class Theme:
             font-size: {self.font_small_pt}pt;
         }}
         #activityLog {{ color: {self.text_muted}; font-size: {self.font_small_pt}pt; }}
-        """
+
+        #heroPanel {{
+            background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+                stop:0 #0d1b33, stop:0.55 #0a1426, stop:1 #071120);
+            border: 1px solid {self.border};
+            border-radius: 20px;
+        }}
+        #heroPanel QLabel {{ background: transparent; }}
+        #heroState {{
+            font-size: 14pt; font-weight: bold; color: {self.text};
+            letter-spacing: 1px;
+        }}
+        #heroHint {{ color: {self.text_muted}; font-size: {self.font_small_pt}pt; }}
+        #voiceStatus {{ font-size: {self.font_small_pt}pt; color: {self.accent}; }}
+        #voiceStatus[ready="false"] {{ color: {self.warning}; }}
+        #subtitleLabel {{ color: {self.text_muted}; font-size: {self.font_small_pt}pt; }}
+        #commandInput {{
+            border-radius: 24px; padding: {self.spacing_sm}px 18px;
+            background: {self.surface_muted}; font-size: 12pt;
+        }}
+        #micButton {{
+            background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+                stop:0 {self.accent_deep}, stop:1 #0d9488);
+            color: {self.on_accent}; border: 1px solid {self.accent};
+            border-radius: 24px; font-size: 13pt; font-weight: bold;
+            padding: 10px 18px;
+        }}
+        #micButton:hover {{ border-color: #5eead4; background: #12836f; }}
+        #micButton[listening="true"] {{
+            background: {self.accent_soft}; color: {self.accent};
+            border: 2px solid {self.accent};
+        }}
+        #chipButton {{
+            background: transparent; border: 1px solid {self.border};
+            border-radius: 14px; color: {self.text_muted};
+            padding: 4px 12px; font-size: {self.font_small_pt}pt;
+        }}
+        #chipButton:hover {{ color: {self.accent}; border-color: {self.accent_deep}; }}
+        #sendButton {{ border-radius: 24px; padding: 10px 20px; }}
+        #responsePanel, #monitorPanel {{ border-radius: 18px; }}
+        #monitorSteps::item {{ padding: 5px 6px; }}
+                """
 
 
 THEME = Theme()

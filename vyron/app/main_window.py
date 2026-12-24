@@ -26,6 +26,7 @@ from __future__ import annotations
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
+    QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -88,8 +89,8 @@ class MainWindow(QMainWindow):
         self._voice = voice_controller or build_default_voice_controller()
         self._current_task_id: str | None = None
         self.setWindowTitle(f"VYRON {__version__}")
-        self.setMinimumSize(720, 700)
-        self.resize(880, 740)
+        self.setMinimumSize(860, 700)
+        self.resize(980, 820)
 
         self.orb = OrbWidget()
         self._state_label = QLabel("Standby")
@@ -99,11 +100,28 @@ class MainWindow(QMainWindow):
         title_label.setObjectName("appTitle")
         version_label = QLabel(f"Version {__version__}")
         version_label.setObjectName("versionLabel")
+        subtitle_label = QLabel("Personal desktop agent")
+        subtitle_label.setObjectName("subtitleLabel")
+        self._hero_state = QLabel("Standby")
+        self._hero_state.setObjectName("heroState")
+        self._hero_state.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        hero_hint = QLabel(
+            "Press Speak and say a command in English, Hindi, or "
+            "Hinglish - or type it on the right."
+        )
+        hero_hint.setObjectName("heroHint")
+        hero_hint.setWordWrap(True)
+        hero_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.voice_status_label = QLabel("")
+        self.voice_status_label.setObjectName("voiceStatus")
+        self.voice_status_label.setWordWrap(True)
+        self.voice_status_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.input = QLineEdit()
         self.input.setPlaceholderText(
             "Type a command — help, status, calculator kholo, "
             "mujhe kuch likhna hai"
         )
+        self.input.setObjectName("commandInput")
         self.input.setFixedHeight(THEME.control_height)
         self.input.returnPressed.connect(self._submit)
         send = QPushButton("Send")
@@ -111,12 +129,13 @@ class MainWindow(QMainWindow):
         send.setFixedHeight(THEME.control_height)
         send.setMinimumWidth(88)
         send.clicked.connect(self._submit)
-        self.mic_button = QPushButton(f"Speak ({MIC_SHORTCUT})")
-        self.mic_button.setFixedHeight(THEME.control_height)
-        self.mic_button.setMinimumWidth(118)
+        self.mic_button = QPushButton(f"\u25cf  Speak ({MIC_SHORTCUT})")
+        self.mic_button.setFixedHeight(52)
+        self.mic_button.setMinimumWidth(200)
         self.mic_button.setObjectName("micButton")
         self.mic_button.setToolTip(
-            "Push-to-talk: click (or press F9), speak your command, "
+            "Push-to-talk: click (or press F9; on some laptops "
+            "Fn+F9), speak your command, "
             "then click again to stop. Recording stops automatically "
             f"after {int(self._voice.max_seconds)} seconds. Audio is "
             "sent to Groq Whisper for transcription only while you "
@@ -125,6 +144,23 @@ class MainWindow(QMainWindow):
         self.mic_button.clicked.connect(self._toggle_voice)
         self._mic_shortcut = QShortcut(QKeySequence(MIC_SHORTCUT), self)
         self._mic_shortcut.activated.connect(self._toggle_voice)
+
+        self.chip_buttons = []
+        for chip_label, chip_command in (
+            ("Calculator", "calculator kholo"),
+            ("Status", "status"),
+            ("Battery", "battery kitni hai"),
+            ("Downloads", "downloads kholo"),
+            ("YouTube", "youtube kholo"),
+            ("Help", "help"),
+        ):
+            chip = QPushButton(chip_label)
+            chip.setObjectName("chipButton")
+            chip.setFixedHeight(28)
+            chip.clicked.connect(
+                lambda _checked=False, cmd=chip_command: self._run_chip(cmd)
+            )
+            self.chip_buttons.append(chip)
 
         floating_button = QPushButton("Floating assistant")
         floating_button.setFixedHeight(THEME.button_height_small)
@@ -160,56 +196,75 @@ class MainWindow(QMainWindow):
         self._log_toggle.setObjectName("collapseToggle")
         self._log_toggle.clicked.connect(self._toggle_log)
 
-        # Header: orb, title + version, state pill on the right.
+        # Header: title + subtitle left, state pill + version right.
         title_column = QVBoxLayout()
         title_column.setSpacing(0)
         title_column.addWidget(title_label)
-        title_column.addWidget(version_label)
+        title_column.addWidget(subtitle_label)
         header = QHBoxLayout()
         header.setSpacing(THEME.spacing_md)
-        header.addWidget(self.orb)
         header.addLayout(title_column)
         header.addStretch(1)
+        header.addWidget(version_label)
         header.addWidget(
             self._state_label, alignment=Qt.AlignmentFlag.AlignVCenter
         )
 
+        # Hero panel (left): the orb is the face of VYRON, with the
+        # unmissable Speak button and a plain voice-readiness line
+        # directly under it.
+        hero = QFrame()
+        hero.setObjectName("heroPanel")
+        hero.setFixedWidth(292)
+        hero_layout = QVBoxLayout(hero)
+        hero_layout.setContentsMargins(20, 22, 20, 20)
+        hero_layout.setSpacing(THEME.spacing_md)
+        hero_layout.addWidget(self.orb, alignment=Qt.AlignmentFlag.AlignHCenter)
+        hero_layout.addWidget(self._hero_state)
+        hero_layout.addWidget(hero_hint)
+        hero_layout.addWidget(self.mic_button)
+        hero_layout.addWidget(self.voice_status_label)
+        hero_layout.addStretch(1)
+        hero_layout.addWidget(self.mute_button)
+        hero_layout.addWidget(stop_speaking_button)
+        hero_layout.addWidget(floating_button)
+
         command_row = QHBoxLayout()
         command_row.setSpacing(THEME.spacing_sm)
         command_row.addWidget(self.input, stretch=1)
-        command_row.addWidget(self.mic_button)
         command_row.addWidget(send)
 
-        # Tidy secondary-controls row: voice on the left, floating
-        # assistant on the right.
-        controls_row = QHBoxLayout()
-        controls_row.setSpacing(THEME.spacing_sm)
-        controls_row.addWidget(self.mute_button)
-        controls_row.addWidget(stop_speaking_button)
-        controls_row.addStretch(1)
-        controls_row.addWidget(floating_button)
+        chips_row = QHBoxLayout()
+        chips_row.setSpacing(THEME.spacing_sm)
+        for chip in self.chip_buttons:
+            chips_row.addWidget(chip)
+        chips_row.addStretch(1)
 
         log_row = QHBoxLayout()
         log_row.setContentsMargins(0, 0, 0, 0)
         log_row.addWidget(self._log_toggle)
         log_row.addStretch(1)
 
+        right_column = QVBoxLayout()
+        right_column.setSpacing(THEME.spacing_md)
+        right_column.addLayout(command_row)
+        right_column.addLayout(chips_row)
+        right_column.addWidget(self.response, stretch=1)
+        right_column.addWidget(self.confirmation)
+        right_column.addWidget(self.monitor)
+        right_column.addLayout(log_row)
+        right_column.addWidget(self._log)
+
+        main_row = QHBoxLayout()
+        main_row.setSpacing(THEME.spacing_lg)
+        main_row.addWidget(hero)
+        main_row.addLayout(right_column, stretch=1)
+
         root = QVBoxLayout()
-        root.setContentsMargins(
-            THEME.spacing_xl,
-            THEME.spacing_md,
-            THEME.spacing_xl,
-            THEME.spacing_md,
-        )
+        root.setContentsMargins(20, 16, 20, 16)
         root.setSpacing(THEME.spacing_md)
         root.addLayout(header)
-        root.addLayout(command_row)
-        root.addLayout(controls_row)
-        root.addWidget(self.response, stretch=1)
-        root.addWidget(self.confirmation)
-        root.addWidget(self.monitor)
-        root.addLayout(log_row)
-        root.addWidget(self._log)
+        root.addLayout(main_row, stretch=1)
         container = QWidget()
         container.setLayout(root)
         self.setCentralWidget(container)
@@ -227,6 +282,7 @@ class MainWindow(QMainWindow):
         self._voice_state_changed.connect(self._on_voice_state)
         self._voice_transcript.connect(self._on_transcript)
         self._voice_error.connect(self._on_voice_error)
+        self._refresh_voice_status()
         self.input.setFocus()
 
     # -- actions -----------------------------------------------------------
@@ -252,6 +308,24 @@ class MainWindow(QMainWindow):
         self._current_task_id = task.id
         self.response.show_task(task)
         self.monitor.show_task(task)
+
+    def _run_chip(self, command: str) -> None:
+        self.input.setText(command)
+        self._submit()
+
+    def _refresh_voice_status(self) -> None:
+        try:
+            ready, text = self._voice.voice_status()
+        except Exception:
+            ready, text = False, "Voice status unavailable."
+        self.voice_status_label.setText(("● " if ready else "● ") + text)
+        self.voice_status_label.setProperty("ready", ready)
+        self.voice_status_label.style().unpolish(self.voice_status_label)
+        self.voice_status_label.style().polish(self.voice_status_label)
+
+    def _set_state_text(self, text: str) -> None:
+        self._state_label.setText(text)
+        self._hero_state.setText(text)
 
     def _toggle_floating(self) -> None:
         self._floating.setVisible(not self._floating.isVisible())
@@ -291,8 +365,8 @@ class MainWindow(QMainWindow):
         if state is VoiceState.RECORDING:
             self.orb.set_state(SessionState.LISTENING)
             self._floating.set_state(SessionState.LISTENING)
-            self._state_label.setText("Listening…")
-            self.mic_button.setText("Stop listening")
+            self._set_state_text("Listening…")
+            self.mic_button.setText("■  Stop listening")
             self.mic_button.setProperty("listening", True)
             self.response.show_message(
                 "Listening…",
@@ -303,7 +377,7 @@ class MainWindow(QMainWindow):
                 "transcription and then discarded.",
             )
         elif state is VoiceState.TRANSCRIBING:
-            self._state_label.setText("Transcribing…")
+            self._set_state_text("Transcribing…")
             self.mic_button.setText("Transcribing…")
             self.mic_button.setEnabled(False)
             self.mic_button.setProperty("listening", False)
@@ -311,14 +385,14 @@ class MainWindow(QMainWindow):
                 "Transcribing…", "Turning your speech into a command."
             )
         else:  # IDLE
-            self.mic_button.setText(f"Speak ({MIC_SHORTCUT})")
+            self.mic_button.setText(f"●  Speak ({MIC_SHORTCUT})")
             self.mic_button.setEnabled(True)
             self.mic_button.setProperty("listening", False)
             if self.orb.state is SessionState.LISTENING:
                 self.orb.set_state(SessionState.STANDBY)
                 self._floating.set_state(SessionState.STANDBY)
                 if self.orb.outcome is None:
-                    self._state_label.setText("Standby")
+                    self._set_state_text("Standby")
         # Re-apply the stylesheet so the [listening] property bites.
         self.mic_button.style().unpolish(self.mic_button)
         self.mic_button.style().polish(self.mic_button)
@@ -331,13 +405,14 @@ class MainWindow(QMainWindow):
         self._submit()
 
     def _on_voice_error(self, message: str) -> None:
+        self._refresh_voice_status()
         self.response.show_message("Voice input unavailable", message)
         self._log.addItem(f"Voice: {message}")
         self._log.scrollToBottom()
         if self.orb.state is SessionState.LISTENING:
             self.orb.set_state(SessionState.STANDBY)
             self._floating.set_state(SessionState.STANDBY)
-            self._state_label.setText("Standby")
+            self._set_state_text("Standby")
 
     # -- events --------------------------------------------------------------
 
@@ -376,15 +451,15 @@ class MainWindow(QMainWindow):
             SessionState.EXECUTING,
             SessionState.LISTENING,
         ):
-            self._state_label.setText(session_state_label(state))
+            self._set_state_text(session_state_label(state))
         elif self.orb.outcome is None:
-            self._state_label.setText(session_state_label(state))
+            self._set_state_text(session_state_label(state))
 
     def _apply_outcome(self, task: Task) -> None:
         kind = outcome_kind(task)
         self.orb.set_outcome(kind)
         self._floating.set_outcome(kind)
-        self._state_label.setText(outcome_label(task))
+        self._set_state_text(outcome_label(task))
 
     # -- inspection helpers (tests) ------------------------------------------
 

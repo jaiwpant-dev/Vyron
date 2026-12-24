@@ -441,6 +441,49 @@ class WindowsTtsTests(unittest.TestCase):
         self.assertFalse(tts.speak("hello"))
 
 
+
+class VoiceStatusTests(unittest.TestCase):
+    """Alpha 0.10.2: readiness is visible before any click."""
+
+    def test_ready_when_key_and_recorder_ok(self):
+        controller = VoiceController(FakeRecorder(), FakeSTT("status"))
+        ready, text = controller.voice_status()
+        self.assertTrue(ready)
+        self.assertIn("Voice ready", text)
+
+    def test_missing_key_names_exact_fix(self):
+        controller = VoiceController(FakeRecorder(), FakeSTT(key=False))
+        ready, text = controller.voice_status()
+        self.assertFalse(ready)
+        self.assertIn("Voice not ready", text)
+        self.assertIn(r".venv\Scripts\python.exe", text)
+        self.assertIn("setup_brain --groq", text)
+
+    def test_missing_microphone_support_names_venv_install(self):
+        class NoMicRecorder(FakeRecorder):
+            def availability(self):
+                return False, (
+                    "Microphone support is not installed. Fix: run "
+                    r"'.venv\Scripts\python.exe -m pip install -r "
+                    "requirements.txt'."
+                )
+
+        controller = VoiceController(NoMicRecorder(), FakeSTT("status"))
+        ready, text = controller.voice_status()
+        self.assertFalse(ready)
+        self.assertIn(r".venv\Scripts\python.exe -m pip install", text)
+
+    def test_recorder_availability_never_raises(self):
+        from vyron.voice.recorder import SoundDeviceRecorder
+
+        ready, text = SoundDeviceRecorder().availability()
+        self.assertIsInstance(ready, bool)
+        self.assertTrue(text)
+        if not ready:
+            self.assertTrue(
+                "pip install" in text or "microphone" in text.lower()
+            )
+
 try:
     from PySide6.QtWidgets import QApplication
 except ImportError:  # pragma: no cover - environment dependent
@@ -525,6 +568,22 @@ class VoiceUiSmokeTests(unittest.TestCase):
             self._pump_until(lambda: len(self.tts.spoken) == 1)
         )
         self.assertTrue(self.tts.spoken[0].startswith("Done"))
+
+    def test_voice_status_label_and_chips(self):
+        window = self.window
+        self.assertIn("Voice ready", window.voice_status_label.text())
+        self.assertTrue(window.mic_button.isVisible())
+        self.assertTrue(window.mic_button.isEnabled())
+        self.assertGreaterEqual(window.mic_button.height(), 48)
+        labels = [chip.text() for chip in window.chip_buttons]
+        self.assertIn("Status", labels)
+        status_chip = window.chip_buttons[labels.index("Status")]
+        status_chip.click()
+        self.assertTrue(
+            self._pump_until(
+                lambda: window.response.headline_text.startswith("Done")
+            )
+        )
 
     def test_mute_toggle_and_missing_key_message(self):
         window = self.window

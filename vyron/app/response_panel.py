@@ -25,11 +25,11 @@ from vyron.core.models import Task
 
 WELCOME_HEADLINE = "Ready"
 WELCOME_BODY = (
-    "Type a command below, or press Speak (F9) and say it — for "
-    "example 'help', 'status', 'calculator kholo', or a free-form "
-    "request such as 'mujhe kuch likhna hai'. My reply will appear "
-    "here, and I will speak a short summary unless voice replies "
-    "are muted."
+    "Press the Speak button on the left and say a command, or type "
+    "it above - for example 'help', 'status', 'calculator kholo', "
+    "or a free-form request such as 'mujhe kuch likhna hai'. My "
+    "reply will appear here, and I will speak a short summary "
+    "unless voice replies are muted."
 )
 
 
@@ -57,7 +57,7 @@ class ResponsePanel(QFrame):
         self.body_edit.setObjectName("responseBody")
         self.body_edit.setReadOnly(True)
         self.body_edit.setPlainText(WELCOME_BODY)
-        self.body_edit.setMinimumHeight(48)  # may shrink when the
+        self.body_edit.setMinimumHeight(32)  # may shrink when the
         # confirmation panel needs the room; the text scrolls
 
         layout = QVBoxLayout(self)
