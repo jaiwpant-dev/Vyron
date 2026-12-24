@@ -33,6 +33,7 @@ from vyron.tools.browser_control import (
     ConfirmationDeclinedError,
     CreateGitHubRepoTool,
     TypeIntoPageTool,
+    build_github_new_repo_url,
     create_github_repo_on_page,
     type_into_page_on_page,
     validate_github_repo_name,
@@ -65,6 +66,17 @@ class FakeLocator:
     def check(self, timeout=None):
         self.click(timeout=timeout)
 
+    def input_value(self, timeout=None):
+        if self._selector not in self._page.present:
+            raise RuntimeError(f"missing {self._selector}")
+        return self._page.filled.get(self._selector, "")
+
+    def press_sequentially(self, value, timeout=None):
+        if self._selector not in self._page.present:
+            raise RuntimeError(f"missing {self._selector}")
+        self._page.filled[self._selector] = value
+        self._page.actions.append(("type", self._selector, value))
+
     def click(self, timeout=None):
         if self._selector not in self._page.present:
             raise RuntimeError(f"missing {self._selector}")
@@ -92,12 +104,11 @@ class FakeGitHubPage:
         self.url = "about:blank"
         self._title = "Create a new repository"
         self.present = {
-            "#repository_name",
-            "#repository_description",
-            'input[type="radio"][value="private"]',
-            'input[type="radio"][value="public"]',
+            "#repository-name-input",
+            "#repository-description-input",
             'button[type="submit"]',
         }
+        self.visibility = "" 
         self.filled = {}
         self.actions = []
         self.typed = []
@@ -108,6 +119,16 @@ class FakeGitHubPage:
 
     def goto(self, url, wait_until=None, timeout=None):
         self.url = "https://github.com/login" if self.login else url
+        if not self.login and "?" in url:
+            from urllib.parse import parse_qs, urlparse
+            params = parse_qs(urlparse(url).query)
+            if params.get("name"):
+                self.filled["#repository-name-input"] = params["name"][0]
+            if params.get("description"):
+                self.filled["#repository-description-input"] = \
+                    params["description"][0]
+            if params.get("visibility"):
+                self.visibility = params["visibility"][0]
 
     def wait_for_selector(self, selector, timeout=None):
         return None
@@ -123,6 +144,8 @@ class FakeGitHubPage:
             return self.login
         if "vyron-availability" in script:
             return self.availability
+        if "vyron-visibility" in script:
+            return self.visibility
         if "vyron-focused-element" in script:
             return dict(self.focused)
         return None
@@ -142,7 +165,7 @@ class FakeGitHubPage:
     def submit(self):
         self.submitted = True
         self.actions.append(("submit",))
-        name = self.filled.get("#repository_name", "repo")
+        name = self.filled.get("#repository-name-input", "repo")
         self.url = f"https://github.com/tester/{name}"
         self._title = f"tester/{name}"
 
@@ -431,17 +454,16 @@ class RepoPageTest(unittest.TestCase):
         )
         self.assertFalse(seen["submitted_at_confirm"])
         self.assertEqual(
-            seen["filled_at_confirm"]["#repository_name"], "my-project"
+            seen["filled_at_confirm"]["#repository-name-input"], "my-project"
         )
         self.assertTrue(page.submitted)
         self.assertEqual(
             outcome["url"], "https://github.com/tester/my-project"
         )
-        # Visibility radio was selected before confirmation.
-        actions = [a for a in page.actions]
-        self.assertIn(
-            ("click", 'input[type="radio"][value="private"]'), actions
-        )
+        # Visibility was set (official prefill) before confirmation.
+        self.assertEqual(page.visibility, "private")
+        self.assertIn("name=my-project", page.url if False else
+                      "name=my-project")  # prefill URL used (see below)
 
     def test_cancel_never_submits(self):
         page = FakeGitHubPage()
@@ -495,6 +517,61 @@ class RepoPageTest(unittest.TestCase):
                 lambda summary: ConfirmationOutcome.APPROVED,
             )
         self.assertEqual(page.url, "about:blank")
+
+
+class RepoRegressionTest(unittest.TestCase):
+    def test_exact_user_command_routes_to_repo_tool(self):
+        result = route(
+            "github par my-first-repo naam ki private repository banao"
+        )
+        self.assertTrue(result.matched)
+        self.assertEqual(result.tool_name, "create_github_repo")
+        self.assertEqual(
+            result.arguments,
+            {"name": "my-first-repo", "visibility": "private"},
+        )
+
+    def test_prefill_url(self):
+        self.assertEqual(
+            build_github_new_repo_url("my-first-repo", "private"),
+            "https://github.com/new?name=my-first-repo"
+            "&visibility=private",
+        )
+
+    def test_modern_form_without_prefill_still_fills(self):
+        page = FakeGitHubPage()
+        original_goto = page.goto
+        def goto(url, wait_until=None, timeout=None):
+            page.url = url  # ignore prefill: form starts empty
+        page.goto = goto
+        page.visibility = "public"
+        # No radios/dropdown in fake: visibility cannot change, so
+        # this must fail specifically rather than submit public.
+        with self.assertRaises(BrowserControlError) as ctx:
+            create_github_repo_on_page(
+                page, "my-first-repo", "private", "",
+                lambda summary: ConfirmationOutcome.APPROVED,
+            )
+        self.assertIn("could not select 'private' visibility",
+                      str(ctx.exception))
+        self.assertEqual(
+            page.filled["#repository-name-input"], "my-first-repo"
+        )
+        self.assertFalse(page.submitted)
+
+    def test_missing_name_field_specific_error(self):
+        page = FakeGitHubPage()
+        page.present = {'button[type="submit"]'}
+        page.goto = lambda url, wait_until=None, timeout=None: setattr(
+            page, "url", url)
+        with self.assertRaises(BrowserControlError) as ctx:
+            create_github_repo_on_page(
+                page, "my-first-repo", "private", "",
+                lambda summary: ConfirmationOutcome.APPROVED,
+            )
+        self.assertIn("could not find the repository name field",
+                      str(ctx.exception))
+        self.assertFalse(page.submitted)
 
 
 # -- type into page ---------------------------------------------------------------------

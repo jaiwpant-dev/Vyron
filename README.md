@@ -312,7 +312,7 @@ pretending to play.
 
 No new install step (Playwright from Alpha 0.6 is still the only
 extra). `git pull`, then start VYRON with Fn+F5; the window title
-shows `VYRON 0.7.0-alpha`.
+shows `VYRON 0.7.1-alpha`.
 
 1. Type `github par my-first-repo naam ki private repository banao`
    (use any name you like).

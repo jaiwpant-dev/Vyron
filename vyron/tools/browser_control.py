@@ -39,7 +39,7 @@ import threading
 import time
 from pathlib import Path
 from typing import Any, Callable, Mapping, Optional, Sequence
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urlencode, urlparse
 
 from vyron.core.cancellation import CancellationToken
 from vyron.core.confirmation import ConfirmationBroker, ConfirmationOutcome
@@ -863,6 +863,25 @@ _GITHUB_AVAILABILITY_JS = """
 }
 """
 
+_GITHUB_VISIBILITY_JS = """
+() => { /* vyron-visibility */
+  const checked = document.querySelector(
+    'input[type="radio"][value="private"]:checked,'
+    + 'input[type="radio"][value="public"]:checked');
+  if (checked) return checked.value;
+  const aria = document.querySelector('[aria-checked="true"]');
+  if (aria && /private/i.test(aria.textContent || '')) return 'private';
+  if (aria && /public/i.test(aria.textContent || '')) return 'public';
+  const buttons = Array.from(document.querySelectorAll('button'));
+  for (const b of buttons) {
+    const t = (b.textContent || '').trim();
+    if (/^private\b/i.test(t)) return 'private';
+    if (/^public\b/i.test(t)) return 'public';
+  }
+  return '';
+}
+"""
+
 _FOCUSED_ELEMENT_JS = """
 () => { /* vyron-focused-element */
   const el = document.activeElement;
@@ -922,40 +941,174 @@ def is_github_login_page(page: Any) -> bool:
         return False
 
 
-def _fill_first(page: Any, selectors: Sequence[str], value: str) -> bool:
+# Current GitHub /new is a React form: the old Rails ids
+# (#repository_name) may be absent, and visibility is a dropdown
+# rather than radios. Official query-parameter prefill
+# (github.com/new?name=..&visibility=private) does most of the work;
+# the selectors below only verify/correct it, with short probe
+# timeouts so a miss fails fast with a specific message instead of
+# silently waiting through several 8s timeouts.
+_REPO_NAME_SELECTORS = (
+    "#repository-name-input",
+    "#repository_name",
+    'input[name="repository[name]"]',
+    'input[aria-label*="Repository name"]',
+    'input[id*="repository"][id*="name"]',
+)
+_REPO_DESCRIPTION_SELECTORS = (
+    "#repository-description-input",
+    "#repository_description",
+    'input[name="repository[description]"]',
+    'textarea[name="repository[description]"]',
+    'input[aria-label*="Description"]',
+)
+_PROBE_TIMEOUT_MS = 2_500
+
+
+def build_github_new_repo_url(
+    name: str, visibility: str, description: str = ""
+) -> str:
+    """Official GitHub prefill URL for the new-repository form."""
+    params = {"name": name, "visibility": visibility}
+    if description.strip():
+        params["description"] = description.strip()
+    return f"{GITHUB_NEW_REPO_URL}?{urlencode(params)}"
+
+
+def _present(locator: Any) -> bool:
+    try:
+        return locator.count() > 0
+    except Exception:
+        return False
+
+
+def _locator_value(locator: Any) -> str:
+    try:
+        return str(locator.input_value(timeout=1_000) or "")
+    except Exception:
+        return ""
+
+
+def _fill_locator(locator: Any, value: str) -> bool:
+    """Fill one field and verify the value actually stuck."""
+    if _locator_value(locator) == value:
+        return True
+    try:
+        locator.fill(value, timeout=_PROBE_TIMEOUT_MS)
+    except Exception:
+        pass
+    if _locator_value(locator) == value:
+        return True
+    # React forms sometimes ignore fill(); type like a human.
+    try:
+        locator.click(timeout=_PROBE_TIMEOUT_MS)
+        locator.fill("", timeout=_PROBE_TIMEOUT_MS)
+        locator.press_sequentially(value, timeout=5_000)
+    except Exception:
+        return False
+    return _locator_value(locator) == value
+
+
+def _fill_first(
+    page: Any, selectors: Sequence[str], value: str,
+    label: Optional[str] = None,
+) -> bool:
     for selector in selectors:
-        try:
-            locator = page.locator(selector).first
-            locator.fill(value, timeout=_CLICK_TIMEOUT_MS)
+        locator = page.locator(selector).first
+        if _present(locator) and _fill_locator(locator, value):
             return True
+    if label:
+        try:
+            locator = page.get_by_label(
+                re.compile(label, re.IGNORECASE)
+            ).first
         except Exception:
-            continue
+            locator = None
+        if locator is not None and _present(locator) \
+                and _fill_locator(locator, value):
+            return True
     return False
 
 
+def _wait_for_any(
+    page: Any, selectors: Sequence[str], timeout_ms: int = 10_000
+) -> bool:
+    waited = 0
+    while True:
+        if any(_present(page.locator(sel).first) for sel in selectors):
+            return True
+        if waited >= timeout_ms:
+            return False
+        try:
+            page.wait_for_timeout(250)
+        except Exception:
+            return False
+        waited += 250
+
+
+def _current_visibility(page: Any) -> str:
+    try:
+        return str(page.evaluate(_GITHUB_VISIBILITY_JS) or "").strip().lower()
+    except Exception:
+        return ""
+
+
 def _select_visibility(page: Any, visibility: str) -> bool:
-    """Click the Public/Private radio. Several selector strategies."""
-    selectors = [
+    """Ensure Public/Private is selected and verify it.
+
+    Prefill usually sets it; otherwise try radios, then the
+    "Choose visibility" dropdown + menu item.
+    """
+    if _current_visibility(page) == visibility:
+        return True
+    label = "Private" if visibility == "private" else "Public"
+    for selector in (
         f'input[type="radio"][value="{visibility}"]',
         f'input[name="repository[visibility]"][value="{visibility}"]',
-    ]
-    for selector in selectors:
-        try:
-            page.locator(selector).first.check(timeout=_CLICK_TIMEOUT_MS)
-            return True
-        except Exception:
-            pass
-        try:
-            page.locator(selector).first.click(timeout=_CLICK_TIMEOUT_MS)
-            return True
-        except Exception:
+    ):
+        locator = page.locator(selector).first
+        if not _present(locator):
             continue
+        for action in ("check", "click"):
+            try:
+                getattr(locator, action)(timeout=_PROBE_TIMEOUT_MS)
+            except Exception:
+                continue
+            if _current_visibility(page) == visibility:
+                return True
+    # Dropdown form: open it, then click the matching option.
     try:
-        label = "Private" if visibility == "private" else "Public"
-        page.get_by_label(label).first.click(timeout=_CLICK_TIMEOUT_MS)
-        return True
+        toggle = page.get_by_role(
+            "button",
+            name=re.compile(r"visibility|public|private", re.IGNORECASE),
+        ).first
+        if _present(toggle):
+            toggle.click(timeout=_PROBE_TIMEOUT_MS)
+            for role in ("menuitem", "option", "button", "radio"):
+                try:
+                    option = page.get_by_role(
+                        role, name=re.compile(rf"^{label}\b", re.IGNORECASE)
+                    ).first
+                except Exception:
+                    continue
+                if not _present(option):
+                    continue
+                try:
+                    option.click(timeout=_PROBE_TIMEOUT_MS)
+                except Exception:
+                    continue
+                if _current_visibility(page) == visibility:
+                    return True
     except Exception:
-        return False
+        pass
+    try:
+        locator = page.get_by_label(label).first
+        if _present(locator):
+            locator.click(timeout=_PROBE_TIMEOUT_MS)
+            return _current_visibility(page) == visibility
+    except Exception:
+        pass
+    return _current_visibility(page) == visibility
 
 
 def _availability_message(page: Any) -> str:
@@ -1010,20 +1163,14 @@ def create_github_repo_on_page(
             "Repository visibility must be 'private' or 'public'."
         )
     _check_cancelled(token)
-    _goto(page, GITHUB_NEW_REPO_URL)
+    _goto(page, build_github_new_repo_url(name, visibility, description))
     dismiss_consent(page)
     if is_github_login_page(page):
         raise BrowserControlError(GITHUB_LOGIN_MESSAGE)
-    _wait_best_effort(page, "#repository_name", timeout_ms=10_000)
+    _wait_for_any(page, _REPO_NAME_SELECTORS, timeout_ms=10_000)
     _check_cancelled(token)
     filled = _fill_first(
-        page,
-        (
-            "#repository_name",
-            'input[name="repository[name]"]',
-            'input[aria-label="Repository name"]',
-        ),
-        name,
+        page, _REPO_NAME_SELECTORS, name, label="Repository name"
     )
     if not filled:
         if is_github_login_page(page):
@@ -1035,13 +1182,8 @@ def create_github_repo_on_page(
         )
     if description.strip():
         _fill_first(
-            page,
-            (
-                "#repository_description",
-                'input[name="repository[description]"]',
-                'textarea[name="repository[description]"]',
-            ),
-            description.strip(),
+            page, _REPO_DESCRIPTION_SELECTORS, description.strip(),
+            label="Description",
         )  # best effort: description is optional on GitHub
     if not _select_visibility(page, visibility):
         raise BrowserControlError(

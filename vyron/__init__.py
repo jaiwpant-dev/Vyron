@@ -6,5 +6,5 @@ read current page), and confirmation-gated inside actions (GitHub
 repository creation, typing a draft). Voice arrives later.
 """
 
-__version__ = "0.7.0-alpha"
+__version__ = "0.7.1-alpha"
 __all__ = ["__version__"]
