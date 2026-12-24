@@ -1,0 +1,50 @@
+"""Floating assistant: compact always-available surface.
+
+Shares the same engine, task state, and event stream as the dashboard.
+"""
+
+from __future__ import annotations
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QHBoxLayout, QLineEdit, QPushButton, QVBoxLayout, QWidget
+
+from vyron.app.orb import OrbWidget
+from vyron.app.theme import THEME
+from vyron.core.engine import VyronEngine
+from vyron.core.models import SessionState
+
+
+class FloatingWidget(QWidget):
+    def __init__(self, engine: VyronEngine, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._engine = engine
+        self.setWindowTitle("VYRON")
+        self.setWindowFlags(
+            Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.Tool
+        )
+        self.orb = OrbWidget()
+        self.orb.setMinimumSize(THEME.orb_size_compact, THEME.orb_size_compact)
+        self.input = QLineEdit()
+        self.input.setPlaceholderText("Type a command, e.g. 'calculator kholo'")
+        self.input.returnPressed.connect(self._submit)
+        send = QPushButton("Send")
+        send.clicked.connect(self._submit)
+        stop = QPushButton("Stop")
+        stop.clicked.connect(lambda: self._engine.stop())
+
+        row = QHBoxLayout()
+        row.addWidget(self.input)
+        row.addWidget(send)
+        row.addWidget(stop)
+        layout = QVBoxLayout(self)
+        layout.addWidget(self.orb)
+        layout.addLayout(row)
+
+    def set_state(self, state: SessionState) -> None:
+        self.orb.set_state(state)
+
+    def _submit(self) -> None:
+        text = self.input.text().strip()
+        if text:
+            self._engine.submit(text)
+            self.input.clear()
