@@ -830,7 +830,7 @@ def build_default_voice_controller(settings=None) -> VoiceController:
     settings = settings or Settings.from_env()
     detector = SherpaWakeWordDetector(settings.data_dir)
     controller = VoiceController(
-        recorder=SoundDeviceRecorder(),
+        recorder=SoundDeviceRecorder(data_dir=settings.data_dir),
         stt=GroqWhisperSTT(
             get_secret("GROQ_API_KEY"), model=settings.stt_model
         ),

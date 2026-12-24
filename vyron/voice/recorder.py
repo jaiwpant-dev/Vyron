@@ -1,6 +1,6 @@
 """Microphone recording for push-to-talk voice input.
 
-Alpha 0.11.1 deep-fix: the microphone is opened through the shared
+Alpha 0.11.2 mic-selection: the microphone is opened through the shared
 fallback helper in :mod:`vyron.voice.audio` - 16 kHz mono first,
 then the device's native rate (44.1/48 kHz on most Windows WASAPI
 devices, which often reject 16 kHz outright) resampled to 16 kHz
@@ -23,6 +23,7 @@ from vyron.voice.audio import (
     MicOpenError,
     MicOpenResult,
     default_input_description,
+    normalize_pcm,
     open_microphone,
     pcm_rms,
 )
@@ -82,9 +83,13 @@ class SoundDeviceRecorder:
         self,
         sample_rate: int = SAMPLE_RATE,
         sounddevice_module=None,
+        data_dir=None,
+        mic_choice=None,
     ) -> None:
         self._sample_rate = sample_rate
         self._sd_module = sounddevice_module
+        self._data_dir = data_dir
+        self._mic_choice = mic_choice
         self._stream = None
         self._chunks: list[bytes] = []
         self._lock = threading.Lock()
@@ -170,9 +175,19 @@ class SoundDeviceRecorder:
         self._peak_rms = 0.0
         self._last_rms = 0.0
         self.open_result = None
+        choice = self._mic_choice
+        if choice is None and self._data_dir is not None:
+            from vyron.voice.mic_select import load_choice, resolve_choice
+
+            choice = resolve_choice(sd, load_choice(self._data_dir))
         try:
             result = open_microphone(
-                sd, self._callback, target_rate=self._sample_rate
+                sd,
+                self._callback,
+                target_rate=self._sample_rate,
+                device_index=choice.device_index if choice else None,
+                device_name=choice.device_name if choice else None,
+                channel=choice.channel if choice else None,
             )
         except MicOpenError as exc:
             raise RecordingError(
@@ -206,4 +221,6 @@ class SoundDeviceRecorder:
         with self._lock:
             pcm = b"".join(self._chunks)
             self._chunks = []
-        return pcm_to_wav(pcm, self._sample_rate)
+        # Quiet-but-real speech gets a capped gain boost so
+        # transcription can hear it; silence stays silence.
+        return pcm_to_wav(normalize_pcm(pcm), self._sample_rate)

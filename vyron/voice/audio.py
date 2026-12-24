@@ -1,4 +1,4 @@
-"""Shared microphone opening with sample-rate fallback (Alpha 0.11.1).
+"""Shared microphone opening with sample-rate fallback (Alpha 0.11.2).
 
 Root cause this fixes: VYRON opened the microphone at a fixed
 16 kHz mono. Many Windows WASAPI devices only accept their native
@@ -39,6 +39,28 @@ def pcm_rms(pcm: bytes) -> float:
     ) / 32768.0
 
 
+def normalize_pcm(pcm: bytes, target_rms: float = 0.08,
+                  max_gain: float = 20.0) -> bytes:
+    """Boost a quiet-but-nonzero recording toward ``target_rms``.
+
+    Silence stays silence; loud audio is untouched; gain is capped
+    and samples are clipped safely. Helps Whisper/wake detection
+    when the microphone level is low but real.
+    """
+    level = pcm_rms(pcm)
+    if level < 0.0005 or level >= target_rms:
+        return pcm
+    gain = min(max_gain, target_rms / level)
+    samples = array.array("h")
+    samples.frombytes(pcm[: len(pcm) - (len(pcm) % 2)])
+    boosted = array.array(
+        "h",
+        [max(-32768, min(32767, int(round(v * gain))))
+         for v in samples],
+    )
+    return boosted.tobytes()
+
+
 class PcmResampler:
     """Stateful linear-interpolation resampler to 16 kHz mono.
 
@@ -55,9 +77,14 @@ class PcmResampler:
         source_rate: int,
         channels: int = 1,
         target_rate: int = TARGET_SAMPLE_RATE,
+        channel: Optional[int] = None,
     ) -> None:
         self.source_rate = int(source_rate)
         self.channels = max(1, int(channels))
+        # Fixed channel (from mic probe) or None: stereo downmix,
+        # >2ch loudest channel per chunk (mic arrays often carry
+        # speech on one channel and silence on channel 0).
+        self.channel = channel
         self.target_rate = int(target_rate)
         self._buffer: list[int] = []
         self._pos = 0.0
@@ -75,15 +102,37 @@ class PcmResampler:
         samples = array.array("h")
         samples.frombytes(pcm[: len(pcm) - (len(pcm) % 2)])
         if self.channels > 1:
-            mono = []
             usable = len(samples) - (len(samples) % self.channels)
-            for index in range(0, usable, self.channels):
-                total = sum(
-                    samples[index + offset]
-                    for offset in range(self.channels)
+            frames = usable // self.channels
+            if self.channel is not None:
+                pick = min(self.channel, self.channels - 1)
+                self._buffer.extend(
+                    samples[pick:usable:self.channels]
                 )
-                mono.append(total // self.channels)
-            self._buffer.extend(mono)
+            elif self.channels > 2:
+                # Loudest channel wins; averaging a 4-channel array
+                # with three silent channels buries the voice.
+                energies = [
+                    sum(
+                        v * v
+                        for v in samples[ch:usable:self.channels]
+                    )
+                    for ch in range(self.channels)
+                ]
+                pick = max(range(self.channels),
+                           key=lambda ch: energies[ch])
+                self._buffer.extend(
+                    samples[pick:usable:self.channels]
+                )
+            else:
+                mono = []
+                for index in range(0, usable, self.channels):
+                    total = sum(
+                        samples[index + offset]
+                        for offset in range(self.channels)
+                    )
+                    mono.append(total // self.channels)
+                self._buffer.extend(mono)
         else:
             self._buffer.extend(samples)
         if self.source_rate == self.target_rate:
@@ -121,14 +170,21 @@ class MicOpenResult:
     sample_rate: int          # rate the device actually accepted
     channels: int
     attempts: list[str] = field(default_factory=list)
+    device_index: Optional[int] = None
+    device_name: Optional[str] = None
+    channel: Optional[int] = None
 
     @property
     def describe(self) -> str:
+        where = (
+            f" on {self.device_name}" if self.device_name else ""
+        )
         if self.sample_rate == TARGET_SAMPLE_RATE and self.channels == 1:
-            return "microphone open at 16000 Hz mono"
+            return f"microphone open at 16000 Hz mono{where}"
         return (
             f"microphone open at {self.sample_rate} Hz, "
-            f"{self.channels} channel(s), resampled to 16000 Hz mono"
+            f"{self.channels} channel(s), resampled to 16000 Hz "
+            f"mono{where}"
         )
 
 
@@ -141,13 +197,20 @@ class MicOpenError(Exception):
         super().__init__(detail)
 
 
-def _candidate_configs(sd) -> list[tuple[int, int]]:
-    """Ordered (sample_rate, channels) configurations to try."""
-    configs: list[tuple[int, int]] = [(TARGET_SAMPLE_RATE, 1)]
+def _device_info(sd, device_index):
     try:
-        device = sd.query_devices(kind="input")
+        if device_index is None:
+            return sd.query_devices(kind="input")
+        return sd.query_devices(device_index)
     except Exception:
-        device = None
+        return None
+
+
+def _candidate_configs(sd, device_index=None) -> list[tuple[int, int]]:
+    """Ordered (sample_rate, channels) configurations to try."""
+    device = _device_info(sd, device_index)
+    default_rate = 0
+    max_channels = 1
     if device:
         try:
             default_rate = int(round(float(device["default_samplerate"])))
@@ -157,10 +220,19 @@ def _candidate_configs(sd) -> list[tuple[int, int]]:
             max_channels = int(device.get("max_input_channels", 1))
         except Exception:
             max_channels = 1
-        if default_rate > 0:
-            configs.append((default_rate, 1))
-            if max_channels >= 2:
-                configs.append((default_rate, 2))
+    configs: list[tuple[int, int]] = []
+    if max_channels > 2:
+        # Mic arrays: mono reads channel 0, which may be silent.
+        # Open all channels and take the loudest / probed one.
+        multi = min(4, max_channels)
+        configs.append((TARGET_SAMPLE_RATE, multi))
+        if default_rate:
+            configs.append((default_rate, multi))
+    configs.append((TARGET_SAMPLE_RATE, 1))
+    if default_rate:
+        configs.append((default_rate, 1))
+        if max_channels >= 2:
+            configs.append((default_rate, 2))
     configs.extend(
         [(48000, 1), (44100, 1), (48000, 2), (44100, 2),
          (TARGET_SAMPLE_RATE, 2)]
@@ -184,6 +256,9 @@ def open_microphone(
     callback: Callable,
     target_rate: int = TARGET_SAMPLE_RATE,
     blocksize_ms: int = 100,
+    device_index: Optional[int] = None,
+    device_name: Optional[str] = None,
+    channel: Optional[int] = None,
 ) -> MicOpenResult:
     """Open and start an input stream delivering 16 kHz mono PCM.
 
@@ -194,8 +269,9 @@ def open_microphone(
     configuration is rejected.
     """
     attempts: list[str] = []
-    for rate, channels in _candidate_configs(sd):
-        resampler = PcmResampler(rate, channels, target_rate)
+    for rate, channels in _candidate_configs(sd, device_index):
+        resampler = PcmResampler(rate, channels, target_rate,
+                                 channel=channel)
 
         def raw_callback(indata, frames, time_info, status,
                          _resampler=resampler):
@@ -210,12 +286,16 @@ def open_microphone(
 
         stream = None
         try:
+            stream_kwargs = {}
+            if device_index is not None:
+                stream_kwargs["device"] = device_index
             stream = sd.RawInputStream(
                 samplerate=rate,
                 channels=channels,
                 dtype="int16",
                 blocksize=max(1, int(rate * blocksize_ms / 1000)),
                 callback=raw_callback,
+                **stream_kwargs,
             )
             stream.start()
         except Exception as exc:
@@ -233,6 +313,9 @@ def open_microphone(
             sample_rate=rate,
             channels=channels,
             attempts=attempts,
+            device_index=device_index,
+            device_name=device_name,
+            channel=channel,
         )
     raise MicOpenError(attempts)
 

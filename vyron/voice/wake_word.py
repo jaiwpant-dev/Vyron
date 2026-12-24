@@ -632,8 +632,16 @@ class SherpaWakeWordDetector:
         else:
             import sounddevice as sd
 
+        from vyron.voice.mic_select import load_choice, resolve_choice
+
+        choice = resolve_choice(sd, load_choice(self._data_dir))
         result = open_microphone(
-            sd, self._audio_callback, target_rate=SAMPLE_RATE
+            sd,
+            self._audio_callback,
+            target_rate=SAMPLE_RATE,
+            device_index=choice.device_index if choice else None,
+            device_name=choice.device_name if choice else None,
+            channel=choice.channel if choice else None,
         )
         self.open_result = result
         return result.stream

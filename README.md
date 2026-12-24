@@ -9,7 +9,18 @@ The core loop is: **understand → plan → permission check → execute →
 verify → report**. VYRON is an agent that does work, not a chatbot that
 only describes work.
 
-## Current status: Alpha 0.11.1 (voice deep-fix)
+## Current status: Alpha 0.11.2 (microphone selection)
+
+Alpha 0.11.2 fixes a laptop report where every voice package was
+present and the microphone opened, yet it heard almost nothing
+(peak RMS 0.0001): the Windows default endpoint was a 4-channel
+microphone array delivering silence on the channel VYRON read.
+`python -m vyron.voice_check` now probes every real input device
+(loopbacks such as Stereo Mix excluded) for about one second each
+while you keep speaking, measures every channel, and saves the
+loudest device + channel; push-to-talk and wake-word listening use
+that saved choice, multi-channel arrays use their loudest channel,
+and quiet recordings get capped gain normalization.
 
 Alpha 0.11.1 is a voice deep-fix after a laptop report that the
 new UI arrived but voice did not listen and the orb only spun.
@@ -191,7 +202,7 @@ Install into the project virtual environment exactly as shown:
 installing into a different Python leaves voice and browser support
 missing inside VYRON even though the install "succeeded". Then start
 VYRON with **Fn+F5** (the **Run VYRON** launch configuration). The
-window title shows the version, for example `VYRON 0.11.1-alpha`.
+window title shows the version, for example `VYRON 0.11.2-alpha`.
 Under the Speak button, the voice line should read "Voice ready";
 if it does not, it names the exact fix. The install step is needed
 once whenever
@@ -406,12 +417,12 @@ Then check, in order:
    Groq key in `.env` is wrong or revoked; 429 means the free
    quota is exhausted for now.
 
-## Alpha 0.11.1 exit test
+## Alpha 0.11.2 exit test
 
 One-time after updating: `git pull`, then
 `.venv\Scripts\python.exe -m pip install -r requirements.txt`,
 then start VYRON with Fn+F5. The window title shows
-`VYRON 0.11.1-alpha` and the line under the Speak button reads
+`VYRON 0.11.2-alpha` and the line under the Speak button reads
 "Voice ready". The wake word starts **off** ("Wake word: Off",
 microphone closed).
 

@@ -1,4 +1,4 @@
-"""Voice self-test diagnostic (Alpha 0.11.1).
+"""Voice self-test diagnostic (Alpha 0.11.2).
 
 Run from the VYRON folder:
 
@@ -8,9 +8,10 @@ Run from the VYRON folder:
 The output is safe to paste into a bug report: it reports whether
 packages, devices, the wake-word model, and the Groq key are
 present, but never prints the key value or any audio. The full
-run records two seconds locally to measure the microphone level;
-that audio is measured in memory and discarded, never sent
-anywhere. ``--quick`` skips the recording.
+run probes every real input device (loopbacks excluded) for about
+one second each while you keep speaking, measures every channel,
+saves the loudest device + channel for VYRON to use, and discards
+the audio. ``--quick`` skips the recording.
 
 Exit code 0 means every core check passed; 1 means at least one
 problem was found (each problem line says how to fix it).
@@ -154,32 +155,22 @@ def build_report(
             else:
                 problem(line)
 
-    # -- microphone level test --------------------------------------
+    # -- microphone probe: find a device/channel that hears ------
     if quick:
         add("Microphone level test: skipped (--quick)")
     elif sd is None:
         add("Microphone level test: skipped (sounddevice missing)")
-    else:
-        from vyron.voice.recorder import RecordingError, SoundDeviceRecorder
-
-        recorder = (
-            recorder_factory()
-            if recorder_factory is not None
-            else SoundDeviceRecorder(sounddevice_module=sd)
-        )
+    elif recorder_factory is not None:
+        # Test seam: single-recorder level test.
+        recorder = recorder_factory()
         emit(
             f"Speak now for {seconds:.0f} seconds "
             "(say 'hey VYRON, calculator kholo')..."
         )
         try:
             recorder.start()
-        except RecordingError as exc:
-            problem(f"Microphone level test: FAILED - {exc}")
         except Exception as exc:
-            problem(
-                "Microphone level test: FAILED - "
-                f"{type(exc).__name__}: {exc}"
-            )
+            problem(f"Microphone level test: FAILED - {exc}")
         else:
             opened = getattr(recorder, "open_result", None)
             if opened is not None:
@@ -199,6 +190,96 @@ def build_report(
                 add(line)
             else:
                 problem(line)
+    else:
+        from vyron.voice.mic_select import (
+            best_choice,
+            candidate_devices,
+            probe_devices,
+            save_choice,
+        )
+
+        candidates = candidate_devices(sd)
+        if not candidates:
+            problem(
+                "Microphone probe: no usable input device found "
+                "(loopbacks excluded). Connect a microphone and "
+                "allow desktop apps to use it (Settings > "
+                "Privacy & security > Microphone)."
+            )
+        else:
+            emit(
+                "Keep speaking continuously (repeat 'hey VYRON, "
+                f"calculator kholo') for about "
+                f"{len(candidates)} seconds while each "
+                "microphone is probed..."
+            )
+            results = probe_devices(
+                sd, seconds_each=1.0, sleep=sleep, emit=emit
+            )
+            for result in results:
+                if result.error:
+                    add(
+                        f"  probe [{result.device_index}] "
+                        f"{result.device_name}: could not open "
+                        f"({result.error})"
+                    )
+                else:
+                    channels = ", ".join(
+                        f"ch{i} {level:.4f}"
+                        for i, level in enumerate(
+                            result.channel_peaks
+                        )
+                    )
+                    add(
+                        f"  probe [{result.device_index}] "
+                        f"{result.device_name}: {channels}"
+                    )
+            choice = best_choice(results)
+            if choice is None:
+                loudest = results[0].peak_rms if results else 0.0
+                problem(
+                    "Microphone probe: every device heard almost "
+                    f"nothing (loudest peak RMS {loudest:.4f}). "
+                    "Check the microphone is not muted (keyboard "
+                    "mic-mute key / Windows sound settings), is "
+                    "enabled, and desktop apps may use it "
+                    "(Settings > Privacy & security > "
+                    "Microphone), then run this check again "
+                    "while speaking."
+                )
+            else:
+                verdict, level_ok = _level_verdict(choice.peak_rms)
+                add(
+                    f"Microphone probe: loudest is "
+                    f"{choice.describe()} - {verdict}"
+                )
+                if not level_ok:
+                    add(
+                        "  (quiet but usable: VYRON applies gain "
+                        "normalization to recordings)"
+                    )
+                try:
+                    if data_dir is None:
+                        from vyron.config.settings import Settings
+
+                        save_dir = Settings.from_env(
+                            load_env_file=environ is None
+                        ).data_dir
+                    else:
+                        save_dir = Path(data_dir)
+                    save_choice(save_dir, choice)
+                    add(
+                        "Saved microphone choice: VYRON will use "
+                        f"{choice.device_name}, channel "
+                        f"{choice.channel}. Restart VYRON to "
+                        "apply."
+                    )
+                except Exception as exc:
+                    problem(
+                        "Could not save microphone choice "
+                        f"({type(exc).__name__}); VYRON will keep "
+                        "using the Windows default device."
+                    )
 
     # -- Groq key (presence only, never the value) -------------------
     try:
