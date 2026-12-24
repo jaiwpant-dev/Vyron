@@ -32,8 +32,9 @@ MAX_STEPS = 5
 _NOT_CONFIGURED = (
     "I could not understand that as a built-in command, and the VYRON "
     "brain is not configured yet, so I cannot interpret free-form "
-    "requests. Add a free Gemini API key to the .env file (see the "
-    "README, 'Alpha 0.3: enable the brain') to enable them. Built-in "
+    "requests. Run '.venv\\Scripts\\python.exe -m vyron.setup_brain' "
+    "in the project folder and paste a free Gemini API key to enable "
+    "them. Built-in "
     "commands still work: 'help', 'status', 'open calculator', "
     "'notepad kholo'."
 )
@@ -118,7 +119,9 @@ class BrainPlanner:
         if not self._providers:
             return (
                 "Brain: not configured (no API key); "
-                "built-in commands only."
+                "built-in commands only. Run "
+                "'.venv\\Scripts\\python.exe -m vyron.setup_brain' "
+                "to add a free Gemini key."
             )
         names = ", ".join(f"{p.name} ({p.model})" for p in self._providers)
         return f"Brain: {names}, in that order; built-in commands run locally."

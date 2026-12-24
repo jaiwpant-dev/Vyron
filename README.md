@@ -90,26 +90,45 @@ Python directly: `.venv\Scripts\python.exe -m vyron.main`.
 ## Alpha 0.3: enable the brain (free API key)
 
 VYRON works without any key for built-in commands. To enable free-form
-English/Hindi/Hinglish requests, add a free Gemini API key:
+English/Hindi/Hinglish requests, add a free Gemini API key with the
+setup helper - no manual file editing needed:
 
 1. Open [Google AI Studio](https://aistudio.google.com/apikey), sign in
    with your Google account, and create an API key. It is free and
-   needs no credit card.
-2. In the project folder, copy `.env.example` to a new file named
-   `.env` (in PowerShell: `Copy-Item .env.example .env`).
-3. Open `.env` in VS Code and replace `your-gemini-api-key-here` with
-   your key, then save. The `.env` file is gitignored - never commit
-   it and never share your key in chat or anywhere else.
-4. Restart VYRON (Fn+F5) and type `status`: it should report
-   "Brain: Gemini (gemini-3.5-flash-lite)".
+   needs no credit card. Copy the key.
+2. In the VS Code terminal, in the project folder, run:
+
+   ```powershell
+   .venv\Scripts\python.exe -m vyron.setup_brain
+   ```
+
+3. Paste the key when prompted and press Enter. The input is hidden
+   and the key is saved to the project `.env` file on your computer
+   only. Never share your key in chat or anywhere else.
+4. Close VYRON if it is running, start it again (Fn+F5), and type
+   `status`: it should report "Brain: Gemini (gemini-3.5-flash-lite)".
 5. Try a free-form request: `bhai calculator khol de aur status bhi
    bata`, or `mujhe kuch likhna hai`.
 
+If anything looks wrong, run the safe diagnostics (they never show
+key values, so the output can be pasted anywhere):
+
+```powershell
+.venv\Scripts\python.exe -m vyron.setup_brain --check
+```
+
 Optional fallback: create a free Groq key at
-[GroqCloud](https://console.groq.com/keys) and set `GROQ_API_KEY` in
+[GroqCloud](https://console.groq.com/keys) and add `GROQ_API_KEY` to
 the same `.env` file. If Gemini's free quota is exhausted, VYRON
 automatically tries Groq. Model IDs and provider order can be changed
 in `.env` (see `.env.example`); defaults are free-tier models.
+
+Manual alternative: copy `.env.example` to `.env` in the project root
+and replace `your-gemini-api-key-here` with your key. The loader is
+forgiving about formatting (BOM, spaces, quotes, lowercase names,
+`GOOGLE_API_KEY` alias, a bare pasted key, even a `.env.txt` file),
+but the setup helper above is the recommended path. The `.env` file
+is gitignored - never commit it.
 
 ## Try it
 
