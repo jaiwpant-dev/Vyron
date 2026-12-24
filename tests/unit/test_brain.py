@@ -232,8 +232,48 @@ class ProviderAdapterTests(unittest.TestCase):
         )
         self.assertEqual(provider.complete("sys", "user"), '{"steps": []}')
         self.assertTrue(seen["url"].endswith("/chat/completions"))
-        self.assertEqual(seen["headers"]["Authorization"], "Bearer secret-key")
+        # Gemini: x-goog-api-key only, never Bearer (AQ. keys reject it).
+        self.assertEqual(seen["headers"]["x-goog-api-key"], "secret-key")
+        self.assertNotIn("Authorization", seen["headers"])
         self.assertEqual(seen["body"]["model"], "gemini-test")
+
+    def test_gemini_aq_key_uses_goog_header_and_groq_uses_bearer(self):
+        seen = {}
+
+        def transport(url, headers, payload, timeout):
+            seen["headers"] = headers
+            return json.dumps(
+                {"choices": [{"message": {"content": "ok"}}]}
+            ).encode()
+
+        aq_key = "AQ." + "x" * 50
+        GeminiProvider(aq_key, "m", transport=transport).complete("s", "u")
+        self.assertEqual(seen["headers"]["x-goog-api-key"], aq_key)
+        self.assertNotIn("Authorization", seen["headers"])
+
+        GroqProvider("gsk_secret", "m", transport=transport).complete("s", "u")
+        self.assertEqual(seen["headers"]["Authorization"], "Bearer gsk_secret")
+        self.assertNotIn("x-goog-api-key", seen["headers"])
+
+    def test_list_shaped_gemini_error_message_extracted(self):
+        import io
+        import urllib.error
+
+        body = json.dumps(
+            [{"error": {"code": 400, "message": "Invalid Auth key.",
+                        "status": "INVALID_ARGUMENT"}}]
+        ).encode()
+
+        def transport(url, headers, payload, timeout):
+            raise urllib.error.HTTPError(
+                url, 400, "Bad Request", None, io.BytesIO(body)
+            )
+
+        provider = GeminiProvider("AQ.secret", "m", transport=transport)
+        with self.assertRaises(ProviderError) as ctx:
+            provider.complete("sys", "user")
+        self.assertIn("Invalid Auth key.", ctx.exception.detail)
+        self.assertNotIn("AQ.secret", str(ctx.exception))
 
     def test_http_429_maps_to_quota_without_leaking_key(self):
         import urllib.error

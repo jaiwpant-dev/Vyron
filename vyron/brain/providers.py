@@ -9,7 +9,13 @@ Both providers expose an OpenAI-compatible chat-completions endpoint:
 
 Only the user's command text and the tool schemas are ever sent. API keys
 are passed in by the caller (from environment/.env), used solely in the
-Authorization header, and never logged or included in error messages.
+auth header, and never logged or included in error messages.
+
+Auth styles differ per provider: Groq takes ``Authorization: Bearer``.
+Gemini must NOT: Google's newer AQ. auth keys reject Bearer on the
+OpenAI-compatible endpoint with HTTP 400 ("Multiple authentication
+credentials received" / "Invalid Auth key"), while the
+``x-goog-api-key`` header alone works for both AIza and AQ. keys.
 """
 
 from __future__ import annotations
@@ -56,6 +62,34 @@ def _urllib_transport(url: str, headers: dict, payload: bytes, timeout: float) -
         return response.read()
 
 
+def _extract_error_message(body: object) -> str:
+    """Pull a provider error message from dict/list/str shaped bodies.
+
+    Handles ``{"error": {"message": ...}}``, ``{"error": "..."}``,
+    list-wrapped ``[{"error": {...}}]`` (Gemini), ``{"message": ...}``
+    and a bare string body. Returns "" when nothing usable is found.
+    """
+    if isinstance(body, list):
+        for item in body:
+            message = _extract_error_message(item)
+            if message:
+                return message
+        return ""
+    if isinstance(body, str):
+        return body.strip()
+    if isinstance(body, dict):
+        error = body.get("error")
+        if isinstance(error, dict):
+            message = error.get("message") or error.get("status") or ""
+            return str(message).strip()
+        if isinstance(error, str):
+            return error.strip()
+        message = body.get("message")
+        if isinstance(message, str):
+            return message.strip()
+    return ""
+
+
 class OpenAICompatibleProvider:
     """Chat-completions client shared by the Gemini and Groq adapters."""
 
@@ -68,6 +102,7 @@ class OpenAICompatibleProvider:
         timeout_seconds: float = 20.0,
         json_mode: bool = False,
         transport: Optional[Transport] = None,
+        auth_style: str = "bearer",  # "bearer" | "x-goog-api-key"
     ) -> None:
         self.name = name
         self.model = model
@@ -76,6 +111,7 @@ class OpenAICompatibleProvider:
         self._timeout = timeout_seconds
         self._json_mode = json_mode
         self._transport = transport or _urllib_transport
+        self._auth_style = auth_style
 
     def complete(self, system_prompt: str, user_prompt: str) -> str:
         body: dict = {
@@ -88,10 +124,12 @@ class OpenAICompatibleProvider:
         }
         if self._json_mode:
             body["response_format"] = {"type": "json_object"}
-        headers = {
-            "Content-Type": "application/json",
-            "Authorization": f"Bearer {self._api_key}",
-        }
+        headers = {"Content-Type": "application/json"}
+        if self._auth_style == "x-goog-api-key":
+            # Gemini: key ONLY here, never also as Bearer (AQ. keys 400).
+            headers["x-goog-api-key"] = self._api_key
+        else:
+            headers["Authorization"] = f"Bearer {self._api_key}"
         url = f"{self._base_url}/chat/completions"
         try:
             raw = self._transport(
@@ -109,12 +147,11 @@ class OpenAICompatibleProvider:
             # request (which carries the key) are never echoed.
             message = ""
             try:
-                body = json.loads(exc.read().decode("utf-8", "replace"))
-                error = body.get("error") if isinstance(body, dict) else None
-                if isinstance(error, dict):
-                    message = str(error.get("message") or "")
-                elif isinstance(error, str):
-                    message = error
+                raw_error = exc.read().decode("utf-8", "replace")
+                try:
+                    message = _extract_error_message(json.loads(raw_error))
+                except ValueError:
+                    message = raw_error.strip()[:300]
             except Exception:
                 message = ""
             detail = f"HTTP {exc.code}" + (f": {message}" if message else "")
@@ -149,6 +186,7 @@ class GeminiProvider(OpenAICompatibleProvider):
             api_key=api_key,
             model=model,
             json_mode=False,  # prompt-constrained JSON; validated locally
+            auth_style="x-goog-api-key",
             **kwargs,
         )
 
