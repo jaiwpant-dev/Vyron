@@ -78,7 +78,7 @@ class ConversationTests(unittest.TestCase):
         self.assertIn("DSA toh solid", task.result_summary)
         self.assertEqual(self.adapter.launched, [])
         system_prompt = provider.calls[0][0]
-        self.assertIn("kind 'chat'", system_prompt)
+        self.assertIn("You are VYRON", system_prompt)
         self.assertIn("Hinglish", system_prompt)
 
     def test_question_answered_not_refused(self):

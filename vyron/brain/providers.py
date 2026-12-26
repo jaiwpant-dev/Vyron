@@ -50,6 +50,7 @@ class ChatProvider(Protocol):
     def complete(
         self, system_prompt: str, user_prompt: str,
         json_mode: bool | None = None, temperature: float | None = None,
+        max_tokens: int | None = None,
     ) -> str:
         """Return the model's reply text, or raise ProviderError.
 
@@ -68,7 +69,7 @@ Transport = Callable[[str, dict, bytes, float], bytes]
 # A real application User-Agent is required: Cloudflare in front of
 # api.groq.com blocks urllib's default "Python-urllib/3.x" agent with
 # HTTP 403 error code 1010 (Browser Integrity Check).
-USER_AGENT = "VYRON/0.13.0 (+https://github.com/jaiwpant-dev/Vyron)"
+USER_AGENT = "VYRON/0.16.0 (+https://github.com/jaiwpant-dev/Vyron)"
 
 
 def _urllib_transport(url: str, headers: dict, payload: bytes, timeout: float) -> bytes:
@@ -168,15 +169,29 @@ class OpenAICompatibleProvider:
     def complete(
         self, system_prompt: str, user_prompt: str,
         json_mode: bool | None = None, temperature: float | None = None,
+        max_tokens: int | None = None,
     ) -> str:
-        body: dict = {
-            "model": self.model,
-            "messages": [
+        return self.complete_messages(
+            [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
             ],
+            json_mode=json_mode, temperature=temperature,
+            max_tokens=max_tokens,
+        )
+
+    def complete_messages(
+        self, messages, json_mode: bool | None = None,
+        temperature: float | None = None,
+        max_tokens: int | None = None,
+    ) -> str:
+        body: dict = {
+            "model": self.model,
+            "messages": list(messages),
             "temperature": 0 if temperature is None else temperature,
         }
+        if max_tokens:
+            body["max_tokens"] = int(max_tokens)
         if self._json_mode if json_mode is None else json_mode:
             body["response_format"] = {"type": "json_object"}
         headers = {
@@ -223,17 +238,43 @@ class GeminiProvider:
     def complete(
         self, system_prompt: str, user_prompt: str,
         json_mode: bool | None = None, temperature: float | None = None,
+        max_tokens: int | None = None,
+    ) -> str:
+        return self.complete_messages(
+            [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+            json_mode=json_mode, temperature=temperature,
+            max_tokens=max_tokens,
+        )
+
+    def complete_messages(
+        self, messages, json_mode: bool | None = None,
+        temperature: float | None = None,
+        max_tokens: int | None = None,
     ) -> str:
         generation: dict = {
             "temperature": 0 if temperature is None else temperature,
         }
+        if max_tokens:
+            generation["maxOutputTokens"] = int(max_tokens)
         if json_mode is None or json_mode:
             generation["responseMimeType"] = "application/json"
+        system_text = "\n".join(
+            str(m.get("content", "")) for m in messages
+            if m.get("role") == "system"
+        )
+        contents = [
+            {
+                "role": "model" if m.get("role") == "assistant" else "user",
+                "parts": [{"text": str(m.get("content", ""))}],
+            }
+            for m in messages if m.get("role") != "system"
+        ] or [{"role": "user", "parts": [{"text": ""}]}]
         body = {
-            "systemInstruction": {"parts": [{"text": system_prompt}]},
-            "contents": [
-                {"role": "user", "parts": [{"text": user_prompt}]}
-            ],
+            "systemInstruction": {"parts": [{"text": system_text}]},
+            "contents": contents,
             "generationConfig": generation,
         }
         headers = {
@@ -280,5 +321,24 @@ class GroqProvider(OpenAICompatibleProvider):
             api_key=api_key,
             model=model,
             json_mode=True,
+            **kwargs,
+        )
+
+
+class NvidiaProvider(OpenAICompatibleProvider):
+    """NVIDIA Build free/prototyping endpoint (second brain).
+
+    A larger hosted model than the Groq default, useful as fallback
+    when Groq is rate-limited and for longer answers. Trial access
+    is for prototyping/evaluation, not production.
+    """
+
+    def __init__(self, api_key: str, model: str, **kwargs) -> None:
+        super().__init__(
+            name="NVIDIA",
+            base_url="https://integrate.api.nvidia.com/v1",
+            api_key=api_key,
+            model=model,
+            json_mode=False,
             **kwargs,
         )

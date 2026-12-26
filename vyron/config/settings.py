@@ -25,8 +25,9 @@ class Settings:
     # model IDs in planner code.
     gemini_model: str = "gemini-3.5-flash-lite"
     groq_model: str = "openai/gpt-oss-20b"
+    nvidia_model: str = "meta/llama-3.3-70b-instruct"
     # Provider order for the brain: comma-separated, e.g. "gemini,groq".
-    brain_providers: str = "gemini,groq"
+    brain_providers: str = "groq,nvidia,gemini"
     brain_timeout_seconds: float = 20.0
     # Push-to-talk voice (Alpha 0.8): Groq Whisper model, spoken
     # replies on/off by default, and the recording auto-stop limit.
@@ -90,6 +91,11 @@ class Settings:
             or defaults.gemini_model,
             groq_model=os.environ.get("VYRON_GROQ_MODEL", "").strip()
             or defaults.groq_model,
+            nvidia_model=(
+                os.environ.get("NVIDIA_MODEL", "").strip()
+                or os.environ.get("VYRON_NVIDIA_MODEL", "").strip()
+                or defaults.nvidia_model
+            ),
             brain_providers=os.environ.get("VYRON_BRAIN_PROVIDERS", "").strip()
             or defaults.brain_providers,
             brain_timeout_seconds=min(120.0, max(1.0, timeout)),

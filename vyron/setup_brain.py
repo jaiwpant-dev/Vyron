@@ -46,14 +46,15 @@ from vyron.config.secrets import get_raw_secret, get_secret
 from vyron.config.settings import Settings
 
 _BARE_KEY_LINE = re.compile(
-    r"^(?:AIza[0-9A-Za-z_\-]{20,}|AQ\.[0-9A-Za-z_\-]{10,}|gsk_[0-9A-Za-z]{20,})$"
+    r"^(?:AIza[0-9A-Za-z_\-]{20,}|AQ\.[0-9A-Za-z_\-]{10,}|gsk_[0-9A-Za-z]{20,}|nvapi-[0-9A-Za-z_\-]{20,})$"
 )
 
 # Typical key lengths, used only for human-readable diagnostics.
-_EXPECTED_LENGTH = {"GEMINI_API_KEY": 39, "GROQ_API_KEY": 44}
+_EXPECTED_LENGTH = {"GEMINI_API_KEY": 39, "GROQ_API_KEY": 44, "NVIDIA_API_KEY": 70}
 _KEY_SOURCE = {
     "GEMINI_API_KEY": "AI Studio",
     "GROQ_API_KEY": "the Groq console",
+    "NVIDIA_API_KEY": "build.nvidia.com",
 }
 
 
@@ -80,6 +81,8 @@ def validate_key(raw: str, canonical: str = "GEMINI_API_KEY") -> str:
             "nothing was written."
         )
     key = normalize_secret(canonical, cleaned)
+    if canonical == "NVIDIA_API_KEY" and key is not None and not key.startswith("nvapi-"):
+        key = None
     if canonical == "GROQ_API_KEY" and key is not None and not key.startswith("gsk_"):
         # Groq keys always start with gsk_; a plausible-looking string
         # without that prefix is some other credential pasted by
@@ -88,7 +91,12 @@ def validate_key(raw: str, canonical: str = "GEMINI_API_KEY") -> str:
     if key is None:
         expected = _EXPECTED_LENGTH.get(canonical, 39)
         source = _KEY_SOURCE.get(canonical, "the provider console")
-        hint = " Groq keys start with 'gsk_'." if canonical == "GROQ_API_KEY" else ""
+        hint = (
+            " Groq keys start with 'gsk_'."
+            if canonical == "GROQ_API_KEY"
+            else " NVIDIA keys start with 'nvapi-'."
+            if canonical == "NVIDIA_API_KEY" else ""
+        )
         raise ValueError(
             "That does not look like a valid API key "
             f"(received {len(cleaned)} characters; expected about "
@@ -111,9 +119,14 @@ def _is_provider_line(line: str, canonical: str) -> bool:
     token = clean_key(stripped)
     if not _BARE_KEY_LINE.match(token):
         return False
-    # Bare keys: AIza.../AQ.... is Gemini, gsk_... is Groq.
-    is_gemini = token.startswith(("AIza", "AQ."))
-    return is_gemini == (canonical == "GEMINI_API_KEY")
+    # Bare keys identify their provider by prefix.
+    if token.startswith(("AIza", "AQ.")):
+        return canonical == "GEMINI_API_KEY"
+    if token.startswith("gsk_"):
+        return canonical == "GROQ_API_KEY"
+    if token.startswith("nvapi-"):
+        return canonical == "NVIDIA_API_KEY"
+    return False
 
 
 def write_key(
@@ -168,8 +181,9 @@ def check_report(
     load_dotenv(candidates, environ=effective)
     configured = False
     for canonical, label in (
-        ("GEMINI_API_KEY", "Gemini"),
         ("GROQ_API_KEY", "Groq"),
+        ("NVIDIA_API_KEY", "NVIDIA"),
+        ("GEMINI_API_KEY", "Gemini"),
     ):
         raw = get_raw_secret(canonical, effective)
         secret = get_secret(canonical, effective)
@@ -209,7 +223,7 @@ TEST_COMMAND = "mujhe kuch likhna hai"
 
 _KEY_LIKE = re.compile(
     r"(?:AIza[0-9A-Za-z_\-]{10,}|AQ\.[0-9A-Za-z_\-]{10,}"
-    r"|gsk_[0-9A-Za-z]{10,}|Bearer\s+\S+)"
+    r"|gsk_[0-9A-Za-z]{10,}|nvapi-[0-9A-Za-z_\-]{10,}|Bearer\s+\S+)"
 )
 
 
@@ -240,6 +254,11 @@ def _settings_from(environ: Mapping[str, str]) -> Settings:
         or defaults.gemini_model,
         groq_model=environ.get("VYRON_GROQ_MODEL", "").strip()
         or defaults.groq_model,
+        nvidia_model=(
+            environ.get("NVIDIA_MODEL", "").strip()
+            or environ.get("VYRON_NVIDIA_MODEL", "").strip()
+            or defaults.nvidia_model
+        ),
         brain_providers=environ.get("VYRON_BRAIN_PROVIDERS", "").strip()
         or defaults.brain_providers,
         brain_timeout_seconds=min(120.0, max(1.0, timeout)),
@@ -248,7 +267,7 @@ def _settings_from(environ: Mapping[str, str]) -> Settings:
 
 def _build_test_providers(settings: Settings, environ: Mapping[str, str]):
     """Configured providers in order, mirroring vyron.main.build_providers."""
-    from vyron.brain.providers import GeminiProvider, GroqProvider
+    from vyron.brain.providers import GeminiProvider, GroqProvider, NvidiaProvider
 
     available = {}
     gemini_key = get_secret("GEMINI_API_KEY", environ)
@@ -263,6 +282,13 @@ def _build_test_providers(settings: Settings, environ: Mapping[str, str]):
         available["groq"] = GroqProvider(
             groq_key,
             settings.groq_model,
+            timeout_seconds=settings.brain_timeout_seconds,
+        )
+    nvidia_key = get_secret("NVIDIA_API_KEY", environ)
+    if nvidia_key:
+        available["nvidia"] = NvidiaProvider(
+            nvidia_key,
+            settings.nvidia_model,
             timeout_seconds=settings.brain_timeout_seconds,
         )
     providers = []
@@ -295,8 +321,9 @@ def self_test_report(
 
     lines = ["VYRON brain self-test (no key values shown):"]
     for canonical, label, model in (
-        ("GEMINI_API_KEY", "Gemini", settings.gemini_model),
         ("GROQ_API_KEY", "Groq", settings.groq_model),
+        ("NVIDIA_API_KEY", "NVIDIA", settings.nvidia_model),
+        ("GEMINI_API_KEY", "Gemini", settings.gemini_model),
     ):
         secret = get_secret(canonical, effective)
         if secret:
@@ -348,8 +375,8 @@ def self_test_report(
             lines.append("- Trying fallback provider...")
     if len(providers) == 1:
         lines.append(
-            "- No fallback provider configured (add a free Groq key as "
-            "GROQ_API_KEY in .env for automatic fallback)."
+            "- No fallback provider configured (add a free NVIDIA key "
+            "with --nvidia or a Groq key with --groq for fallback)."
         )
     lines.append("- Result: FAILED - see provider error above.")
     return "\n".join(lines), 1
@@ -375,7 +402,7 @@ def main(
         prog="vyron.setup_brain",
         description=(
             "Set up a free API key for the VYRON brain "
-            "(Gemini by default, Groq with --groq)."
+            "(Gemini by default, Groq with --groq, NVIDIA with --nvidia)."
         ),
     )
     parser.add_argument(
@@ -384,6 +411,15 @@ def main(
         help=(
             "Set up a free Groq API key instead of Gemini. Writes "
             "GROQ_API_KEY to .env, preserving any Gemini key."
+        ),
+    )
+    parser.add_argument(
+        "--nvidia",
+        action="store_true",
+        help=(
+            "Set up a free NVIDIA Build API key. Writes "
+            "NVIDIA_API_KEY to .env, preserving other keys. "
+            "NVIDIA becomes the second brain after Groq."
         ),
     )
     parser.add_argument(
@@ -411,13 +447,15 @@ def main(
         out(report)
         return code
 
-    canonical = "GROQ_API_KEY" if args.groq else "GEMINI_API_KEY"
-    label = "Groq" if args.groq else "Gemini"
-    key_url = (
-        "https://console.groq.com/keys"
-        if args.groq
-        else "https://aistudio.google.com/apikey"
-    )
+    if args.nvidia:
+        canonical, label = "NVIDIA_API_KEY", "NVIDIA"
+        key_url = "https://build.nvidia.com"
+    elif args.groq:
+        canonical, label = "GROQ_API_KEY", "Groq"
+        key_url = "https://console.groq.com/keys"
+    else:
+        canonical, label = "GEMINI_API_KEY", "Gemini"
+        key_url = "https://aistudio.google.com/apikey"
     env_path = root / ".env"
     out(f"VYRON brain setup ({label})")
     out(f"Your key will be saved to: {env_path}")

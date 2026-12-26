@@ -193,6 +193,9 @@ def spoken_chat_reply(reply: str) -> str:
         cut = text[:_MAX_SPOKEN_CHARS]
         boundary = max(cut.rfind(". "), cut.rfind("! "), cut.rfind("? "))
         text = cut[: boundary + 1] if boundary > 40 else cut.rstrip() + "…"
+    # Long typed answer: speak only the gist, point to screen.
+    if len(reply or "") > 600 and "screen par" not in text:
+        text = text.rstrip("…") + " Poora jawab screen par hai."
     return text.strip()
 
 

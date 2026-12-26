@@ -324,35 +324,45 @@ free-form English/Hindi/Hinglish requests — and voice transcription,
 which uses Groq Whisper — add a free API key with the setup helper.
 No manual file editing is needed, and the key is never echoed.
 
-**Gemini (primary brain):**
+Provider order is **Groq (primary) → NVIDIA (second) → Gemini
+(last)**. Groq is fast and also powers voice transcription; NVIDIA
+Build hosts a larger model that helps with longer answers and covers
+Groq rate limits; Gemini remains a final fallback.
 
-1. Open [Google AI Studio](https://aistudio.google.com/apikey), sign
-   in, and create a free API key (no credit card). Copy it.
-2. In the VS Code terminal, in the project folder, run
-   `.venv\Scripts\python.exe -m vyron.setup_brain`
-3. Paste the key when prompted and press Enter. It is saved to the
-   project `.env` file on your computer only. Never share your key
-   in chat or anywhere else.
-4. Close VYRON if it is running, start it again (Fn+F5), and type
-   `status`: it should report the Gemini brain.
-
-**Groq (fallback brain, and required for voice):**
-
-Groq's free plan is the automatic fallback if Gemini fails or its
-free quota is exhausted, and Groq alone also works as the only brain.
-Voice transcription specifically needs a Groq key. This also matters
-because of a known Google issue: some newly created Gemini `AQ.`
-auth keys are rejected with HTTP 401 "API key not valid" even though
-the key was copied correctly. If the self-test below shows that
-error, set up Groq instead:
+**Groq (primary brain, required for voice):**
 
 1. Open [GroqCloud](https://console.groq.com/keys), sign in, and
    create a free API key (Groq keys start with `gsk_`). Copy it.
-2. Run `.venv\Scripts\python.exe -m vyron.setup_brain --groq` and
-   paste the key when prompted. It is saved as `GROQ_API_KEY` in
-   `.env`, preserving any Gemini key already there.
-3. Verify with the self-test, restart VYRON (Fn+F5), and type
-   `status`.
+2. Run `.venv\Scripts\python.exe -m vyron.setup_brain --groq`.
+3. Paste the key when prompted and press Enter. **The input is
+   hidden — nothing appears on screen while pasting; that is
+   normal.** It is saved to the project `.env` only. Never share
+   your key in chat or anywhere else.
+
+**NVIDIA (second brain):**
+
+1. Open [NVIDIA Build](https://build.nvidia.com), sign in (free
+   Developer Program, no credit card), open a model with a free
+   endpoint such as Meta Llama 3.3 70B Instruct, and choose
+   **Get API Key** (keys start with `nvapi-`). Copy it.
+2. Run `.venv\Scripts\python.exe -m vyron.setup_brain --nvidia`
+   and paste the key (hidden input — nothing shows on screen).
+3. Verify with `--test`, restart VYRON (Fn+F5), and type `status`:
+   it should list Groq, then NVIDIA, in that order.
+
+NVIDIA trial access is for prototyping/evaluation, not production,
+and rate limits apply; VYRON falls back automatically.
+
+**Gemini (last fallback):** create a free key in
+[Google AI Studio](https://aistudio.google.com/apikey) and run
+`.venv\Scripts\python.exe -m vyron.setup_brain`. Some new Gemini
+`AQ.` keys are rejected with HTTP 401 (a known Google issue); Groq
+and NVIDIA are unaffected.
+
+Conversation replies adapt to the request: greetings stay short,
+explanations/code can be long and structured on screen, while the
+spoken reply remains a short summary. VYRON uses recent persisted
+chat history as context, so follow-ups work across restarts.
 
 **Diagnostics (safe to share; they never show key values):**
 
@@ -559,10 +569,10 @@ microphone closed).
 ```text
 vyron/
   main.py            Entry point: build core, build UI, wire together
-  setup_brain.py     Brain key setup helper (--groq / --check / --test)
+  setup_brain.py     Brain key setup helper (--groq / --nvidia / --check / --test)
   app/               PySide6 UI (dashboard, floating widget, orb, monitor)
   core/              Framework-agnostic core (no Qt imports)
-  brain/             Free-first LLM planner (Gemini/Groq adapters)
+  brain/             Free-first LLM planner (Groq/NVIDIA/Gemini adapters)
   tools/             Allowlisted tools and the tool registry
   voice/             Recording, local wake word, Groq Whisper STT, Windows TTS
   voice_check.py     Voice self-test diagnostic (python -m vyron.voice_check)

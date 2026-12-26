@@ -32,6 +32,7 @@ from typing import Iterable, MutableMapping, Optional
 KEY_ALIASES: dict[str, tuple[str, ...]] = {
     "GEMINI_API_KEY": ("GEMINI_API_KEY", "GOOGLE_API_KEY", "GEMINI_KEY"),
     "GROQ_API_KEY": ("GROQ_API_KEY", "GROQ_KEY"),
+    "NVIDIA_API_KEY": ("NVIDIA_API_KEY", "NVIDIA_KEY"),
 }
 
 _ALIAS_TO_CANONICAL = {
@@ -45,6 +46,7 @@ _ALIAS_TO_CANONICAL = {
 _BARE_KEY_PATTERNS = (
     ("GEMINI_API_KEY", re.compile(r"^(?:AIza[0-9A-Za-z_\-]{20,}|AQ\.[0-9A-Za-z_\-]{10,})$")),
     ("GROQ_API_KEY", re.compile(r"^gsk_[0-9A-Za-z]{20,}$")),
+    ("NVIDIA_API_KEY", re.compile(r"^nvapi-[0-9A-Za-z_\-]{20,}$")),
 )
 
 # Recognisable key tokens inside a larger paste. The setup helper uses
@@ -56,11 +58,12 @@ _KEY_TOKEN_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
         re.compile(r"AQ\.[0-9A-Za-z_\-]{10,}"),
     ),
     "GROQ_API_KEY": (re.compile(r"gsk_[0-9A-Za-z]{20,}"),),
+    "NVIDIA_API_KEY": (re.compile(r"nvapi-[0-9A-Za-z_\-]{20,}"),),
 }
 
 _KEY_CHARSET = re.compile(r"^[A-Za-z0-9._-]+$")
 _MIN_KEY_LENGTH = 20
-_MAX_KEY_LENGTH = 100
+_MAX_KEY_LENGTH = 200
 
 _PLACEHOLDER_PREFIXES = ("your-", "paste-", "<")
 

@@ -11,6 +11,7 @@ from vyron.brain.providers import (
     ChatProvider,
     GeminiProvider,
     GroqProvider,
+    NvidiaProvider,
     ProviderError,
 )
 
@@ -19,6 +20,7 @@ __all__ = [
     "ChatProvider",
     "GeminiProvider",
     "GroqProvider",
+    "NvidiaProvider",
     "ProviderError",
     "build_brain_planner",
 ]

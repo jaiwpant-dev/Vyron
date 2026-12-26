@@ -146,6 +146,10 @@ class VyronEngine:
                         pass
 
     @property
+    def planner(self):
+        return self._planner
+
+    @property
     def pending_confirmation(self) -> ConfirmationRequest | None:
         return self.confirmation_broker.pending_request
 

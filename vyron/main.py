@@ -5,7 +5,9 @@ from __future__ import annotations
 import sys
 
 from vyron.brain.planner import BrainPlanner
-from vyron.brain.providers import ChatProvider, GeminiProvider, GroqProvider
+from vyron.brain.providers import (
+    ChatProvider, GeminiProvider, GroqProvider, NvidiaProvider,
+)
 from vyron.config.secrets import get_secret
 from vyron.config.settings import Settings
 from vyron.core.confirmation import ConfirmationBroker
@@ -42,6 +44,13 @@ def build_providers(settings: Settings) -> list[ChatProvider]:
         available["groq"] = GroqProvider(
             groq_key,
             settings.groq_model,
+            timeout_seconds=settings.brain_timeout_seconds,
+        )
+    nvidia_key = get_secret("NVIDIA_API_KEY")
+    if nvidia_key:
+        available["nvidia"] = NvidiaProvider(
+            nvidia_key,
+            settings.nvidia_model,
             timeout_seconds=settings.brain_timeout_seconds,
         )
     providers: list[ChatProvider] = []
@@ -99,7 +108,17 @@ def build_engine(settings: Settings | None = None) -> VyronEngine:
         help_provider=help_provider,
         confirmation_broker=broker,
     )
-    planner = BrainPlanner(registry, providers)
+    def persisted_context():
+        if chat_repository is None:
+            return []
+        conversations = chat_repository.list_conversations(limit=1)
+        if not conversations:
+            return []
+        return chat_repository.list_messages(conversations[0]["id"])
+
+    planner = BrainPlanner(
+        registry, providers, context_provider=persisted_context
+    )
 
     def on_task_change(task) -> None:
         if repository is not None:

@@ -770,6 +770,7 @@ class MainWindow(QMainWindow):
         ]
         if conversations:
             self._conversation_id = conversations[0]["id"]
+            self._sync_brain_context(self._conversation_id)
             self.chat.load_messages(
                 self._chat_repo.list_messages(self._conversation_id)
             )
@@ -792,6 +793,7 @@ class MainWindow(QMainWindow):
     def _ensure_conversation(self) -> str:
         if self._conversation_id is None:
             self._conversation_id = self._chat_repo.create_conversation()
+            self._sync_brain_context(self._conversation_id)
         return self._conversation_id
 
     def _store_message(
@@ -808,13 +810,27 @@ class MainWindow(QMainWindow):
 
     def new_chat(self) -> None:
         self._conversation_id = None
+        self._sync_brain_context(None)
         self.chat.clear()
         self._update_chat_stack()
         self._refresh_conversation_list()
         self.input.setFocus()
 
+    def _sync_brain_context(self, conversation_id) -> None:
+        planner = getattr(self._engine, "planner", None)
+        setter = getattr(planner, "set_context_provider", None)
+        if setter is None or self._chat_repo is None:
+            return
+        if conversation_id:
+            setter(
+                lambda cid=conversation_id: self._chat_repo.list_messages(cid)
+            )
+        else:
+            setter(lambda: [])
+
     def open_conversation(self, conversation_id: str) -> None:
         self._conversation_id = conversation_id
+        self._sync_brain_context(conversation_id)
         try:
             messages = self._chat_repo.list_messages(conversation_id)
         except Exception:

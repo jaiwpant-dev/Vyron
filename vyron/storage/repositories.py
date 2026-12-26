@@ -208,7 +208,7 @@ class ChatRepository:
     file excerpts never reach storage either.
     """
 
-    _MAX_TEXT = 4000
+    _MAX_TEXT = 12000
     _MAX_TITLE = 48
 
     def __init__(self, db: Database) -> None:

@@ -119,7 +119,7 @@ def chat_reply_spec() -> ToolSpec:
         idempotent=True,
         input_schema={
             "text": ArgumentSpec(
-                type=str, non_empty=True, max_length=800,
+                type=str, non_empty=True, max_length=12000,
                 description="Conversational reply text.",
             )
         },
@@ -182,7 +182,7 @@ def build_default_registry(
     def _chat_reply_tool(arguments, token):
         # Reply text comes from the router (greetings) or the brain
         # (conversation); read-only, executes nothing.
-        text = str(arguments.get("text", ""))[:800].strip()
+        text = str(arguments.get("text", ""))[:12000].strip()
         result = ToolResult.ok(text or "Yes, I am here.")
         result.verification = VerificationStatus.VERIFIED
         return result
