@@ -31,7 +31,8 @@ from typing import Callable, Optional
 
 from vyron.voice.recorder import Recorder, RecordingError, SoundDeviceRecorder
 from vyron.voice.stt import GroqWhisperSTT, SpeechToText, SttError
-from vyron.voice.tts import TextToSpeech, WindowsSpeechTTS
+from vyron.voice.tts import (TextToSpeech, WindowsSpeechTTS,
+                             detect_language, wake_ack)
 from vyron.voice.wake_word import WakeWordDetector, WakeWordError
 
 # A WAV header is 44 bytes; anything at/below ~0.2s of 16 kHz mono
@@ -83,10 +84,12 @@ class VoiceController:
         silence_seconds: float = 1.4,
         wake_no_speech_seconds: float = 8.0,
         push_no_speech_seconds: float = 15.0,
-        wake_cooldown_seconds: float = 3.0,
-        wake_reply_delay: float = 0.6,
+        wake_cooldown_seconds: float = 1.5,
+        wake_reply_delay: float = 0.35,
         wake_start_timeout: float = 240.0,
         clock: Callable[[], float] = time.monotonic,
+        followup_seconds: float = 5.0,
+        ack_sound: Optional[Callable[[], None]] = None,
     ) -> None:
         self._recorder = recorder
         self._stt = stt
@@ -102,6 +105,11 @@ class VoiceController:
         self._wake_start_timeout = max(1.0, float(wake_start_timeout))
         self._wake_reply_delay = max(0.0, float(wake_reply_delay))
         self._clock = clock
+        self._followup_seconds = max(1.0, float(followup_seconds))
+        self._ack_sound = ack_sound
+        self._ack_index = 0
+        self.last_language = "en"
+        self._followup_recording = False
         self.muted = muted
         self._state = VoiceState.IDLE
         self._lock = threading.Lock()
@@ -308,6 +316,13 @@ class VoiceController:
             )
             return False
         self._wake_enabled = True
+        # Pre-warm speech so the wake ack starts instantly.
+        warm = getattr(self._tts, "warm_up", None)
+        if callable(warm):
+            try:
+                warm()
+            except Exception:
+                pass
         self._wake_changed("Starting wake-word listening...")
         if self._state in (VoiceState.IDLE, VoiceState.WAKE_LISTENING):
             self._start_detector_async()
@@ -435,6 +450,11 @@ class VoiceController:
     def _on_wake_detected(self) -> None:
         """Detector callback (worker thread): begin a command."""
         now = self._clock()
+        # Barge-in (Alpha 0.12): "hey VYRON" while VYRON is still
+        # speaking cuts the speech off immediately.
+        speaking = getattr(self._tts, "is_speaking", False)
+        if speaking:
+            self.stop_speaking()
         with self._lock:
             if not self._wake_enabled:
                 return
@@ -449,7 +469,11 @@ class VoiceController:
         # Free the microphone for command recording and avoid hearing
         # our own "Yes?" as another wake word.
         self._stop_detector()
-        self.announce("Yes?")
+        # Immediate earcon + orb already switched to Listening;
+        # the spoken ack follows without waiting for anything.
+        self._play_ack_sound()
+        self.announce(wake_ack(self.last_language, self._ack_index))
+        self._ack_index += 1
         # Brief pause so "Yes?" is not recorded as part of the
         # command; the UI already shows Listening.
         try:
@@ -569,10 +593,12 @@ class VoiceController:
         if not callable(recent_rms):
             return  # Recorder cannot report levels; manual/max stop.
         self._silence_stop.clear()
-        no_speech_limit = (
-            self._wake_no_speech if wake_initiated
-            else self._push_no_speech
-        )
+        if self._followup_recording:
+            no_speech_limit = self._followup_seconds
+        elif wake_initiated:
+            no_speech_limit = self._wake_no_speech
+        else:
+            no_speech_limit = self._push_no_speech
 
         def monitor() -> None:
             started = self._clock()
@@ -630,7 +656,10 @@ class VoiceController:
             self._recorder.stop()  # discard; nothing is transcribed
         except Exception:
             pass
-        if wake_initiated:
+        if self._followup_recording:
+            self._followup_recording = False
+            # Quiet: the follow-up window simply expired.
+        elif wake_initiated:
             self._notice(
                 "I heard the wake word but no command followed, so "
                 "I went back to listening. Say 'hey VYRON' and then "
@@ -732,13 +761,28 @@ class VoiceController:
             self._cancel(self._watchdog)
             self._watchdog = None
             self._set_state(VoiceState.IDLE)
+        self._followup_recording = False
         if error:
             self._fail(error)
         elif transcript:
-            try:
-                self.on_transcript(transcript)
-            except Exception:
-                pass
+            self.last_language = detect_language(transcript)
+            # Barge-in by voice: "stop" / "ruko" cuts speech and
+            # is not submitted as a command.
+            words = {
+                w.strip(".,!?").lower()
+                for w in transcript.split()
+            }
+            if words and words <= {
+                "stop", "ruko", "ruk", "bas", "chup", "vyron",
+                "hey",
+            }:
+                self.stop_speaking()
+                self._notice("Stopped.")
+            else:
+                try:
+                    self.on_transcript(transcript)
+                except Exception:
+                    pass
         self._resume_wake_if_enabled()
 
     def wait_idle(self, timeout: float = 5.0) -> bool:
@@ -750,7 +794,7 @@ class VoiceController:
 
     # -- spoken replies ------------------------------------------------------------
 
-    def announce(self, text: str) -> bool:
+    def announce(self, text: str, followup: bool = False) -> bool:
         """Speak a short reply summary unless muted/unavailable.
 
         Runs on a worker thread: spawning the speech process can
@@ -766,6 +810,16 @@ class VoiceController:
                     tts.speak(text)
                 except Exception:
                     pass
+                if followup:
+                    # Wait for speech to finish, then open the
+                    # follow-up window (bounded, never stuck).
+                    deadline = self._clock() + 20.0
+                    while (
+                        getattr(tts, "is_speaking", False)
+                        and self._clock() < deadline
+                    ):
+                        time.sleep(0.1)
+                    self.begin_followup()
 
         worker = threading.Thread(
             target=speak, name="vyron-announce", daemon=True
@@ -780,6 +834,46 @@ class VoiceController:
             worker.join(timeout)
             return not worker.is_alive()
         return True
+
+    def _play_ack_sound(self) -> None:
+        if self.muted:
+            return
+        try:
+            if self._ack_sound is not None:
+                self._ack_sound()
+                return
+            import sys
+            if sys.platform == "win32":
+                import winsound
+                winsound.Beep(880, 90)
+        except Exception:
+            pass
+
+    def begin_followup(self) -> bool:
+        """Listen briefly for a follow-up, no wake word needed.
+
+        Alpha 0.12: after a spoken reply, a 5-second window lets
+        the user just continue ("aur battery bhi batao"). Silence
+        quietly returns to wake listening.
+        """
+        if not self._wake_enabled:
+            return False
+        with self._lock:
+            if self._state not in (
+                VoiceState.IDLE, VoiceState.WAKE_LISTENING
+            ):
+                return False
+            self._followup_recording = True
+            self._wake_initiated = True
+            self._set_state(VoiceState.RECORDING)
+            started = self._start_recording_locked(
+                wake_initiated=True
+            )
+        self._stop_detector()
+        if not started:
+            self._followup_recording = False
+            self._resume_wake_if_enabled()
+        return started
 
     def stop_speaking(self) -> None:
         if self._tts is not None:

@@ -9,7 +9,18 @@ The core loop is: **understand → plan → permission check → execute →
 verify → report**. VYRON is an agent that does work, not a chatbot that
 only describes work.
 
-## Current status: Alpha 0.11.2 (microphone selection)
+## Current status: Alpha 0.12.0 (microphone selection)
+
+Alpha 0.12.0 makes the wake word active: more sensitive local
+detection with smaller audio chunks, an instant acknowledgement
+sound and orb change, short rotating spoken acknowledgements in
+your language ("Yes, I'm listening." / "Haan, sun raha hoon."),
+the best installed Windows voice (Hindi / Indian-English and
+natural voices preferred, pre-warmed when wake listening turns
+on), short completion acknowledgements ("Done." / "Ho gaya."),
+a five-second follow-up listening window after each reply (no
+wake word needed), and barge-in: saying "hey VYRON" or "stop" /
+"ruko" cuts speech off.
 
 Alpha 0.11.2 fixes a laptop report where every voice package was
 present and the microphone opened, yet it heard almost nothing
@@ -202,7 +213,7 @@ Install into the project virtual environment exactly as shown:
 installing into a different Python leaves voice and browser support
 missing inside VYRON even though the install "succeeded". Then start
 VYRON with **Fn+F5** (the **Run VYRON** launch configuration). The
-window title shows the version, for example `VYRON 0.11.2-alpha`.
+window title shows the version, for example `VYRON 0.12.0-alpha`.
 Under the Speak button, the voice line should read "Voice ready";
 if it does not, it names the exact fix. The install step is needed
 once whenever
@@ -417,12 +428,12 @@ Then check, in order:
    Groq key in `.env` is wrong or revoked; 429 means the free
    quota is exhausted for now.
 
-## Alpha 0.11.2 exit test
+## Alpha 0.12.0 exit test
 
 One-time after updating: `git pull`, then
 `.venv\Scripts\python.exe -m pip install -r requirements.txt`,
 then start VYRON with Fn+F5. The window title shows
-`VYRON 0.11.2-alpha` and the line under the Speak button reads
+`VYRON 0.12.0-alpha` and the line under the Speak button reads
 "Voice ready". The wake word starts **off** ("Wake word: Off",
 microphone closed).
 

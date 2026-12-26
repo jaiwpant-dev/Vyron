@@ -213,7 +213,7 @@ class WakeControllerTests(unittest.TestCase):
         self.assertIs(controller.state, VoiceState.RECORDING)
         self.assertFalse(detector.is_running)  # mic handed over
         self.assertTrue(controller.wait_announce(5))
-        self.assertEqual(tts.spoken, ["Yes?"])
+        self.assertEqual(tts.spoken, ["Yes, I'm listening."])
         self.assertEqual(recorder.started, 0)  # brief "Yes?" pause
 
         FakeTimer.instances[-1].fire()  # pause over: record command
@@ -659,10 +659,18 @@ class WakeUiSmokeTests(unittest.TestCase):
             )
         )
         self.assertTrue(self.pump_until(lambda: len(self.tts.spoken) >= 2))
-        self.assertEqual(self.tts.spoken[0], "Yes?")
+        self.assertEqual(self.tts.spoken[0], "Yes, I'm listening.")
         self.assertTrue(self.tts.spoken[-1].startswith("Done"))
         self.assertLessEqual(len(self.tts.spoken[-1]), 151)
-        # Wake listening resumed after the command.
+        # Alpha 0.12: follow-up window listens briefly after the
+        # reply; stopping it returns to wake listening.
+        self.assertTrue(
+            self.pump_until(
+                lambda: self.controller.state
+                is VoiceState.RECORDING
+            )
+        )
+        self.controller.stop_recording()
         self.assertTrue(
             self.pump_until(
                 lambda: self.controller.state

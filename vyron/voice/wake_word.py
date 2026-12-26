@@ -88,12 +88,15 @@ _MODEL_FILES = (
 # word gets a lower threshold and higher boost than the defaults
 # because the acoustic model has never seen it in training; the
 # near-pronunciation variants catch how the name is actually said.
+# Alpha 0.12: more sensitive (lower threshold, higher boost) so a
+# normal speaking voice triggers first time; false wakes only open
+# a short recording that times out on silence.
 KEYWORD_LINES = (
-    "▁HE Y ▁ V Y RO N :2.0 #0.20 @HEY_VYRON",
-    "▁ V Y RO N :2.0 #0.20 @VYRON",
-    "▁HE Y ▁VI RA N :2.0 #0.20 @HEY_VIRAN",
-    "▁HE Y ▁VI RO N :2.0 #0.20 @HEY_VIRON",
-    "▁HE Y ▁BY RO N :1.5 #0.25 @HEY_BYRON",
+    "▁HE Y ▁ V Y RO N :2.5 #0.15 @HEY_VYRON",
+    "▁ V Y RO N :2.5 #0.15 @VYRON",
+    "▁HE Y ▁VI RA N :2.5 #0.15 @HEY_VIRAN",
+    "▁HE Y ▁VI RO N :2.5 #0.15 @HEY_VIRON",
+    "▁HE Y ▁BY RO N :2.0 #0.20 @HEY_BYRON",
 )
 WAKE_PHRASES = ("hey VYRON", "VYRON")
 
@@ -548,7 +551,7 @@ class SherpaWakeWordDetector:
         last_error: Optional[Exception] = None
         while not self._stop_event.is_set():
             try:
-                chunk = self._queue.get(timeout=0.2)
+                chunk = self._queue.get(timeout=0.05)
             except queue.Empty:
                 continue
             try:
@@ -642,6 +645,9 @@ class SherpaWakeWordDetector:
             device_index=choice.device_index if choice else None,
             device_name=choice.device_name if choice else None,
             channel=choice.channel if choice else None,
+            # Alpha 0.12: 30 ms chunks (was 100 ms) so detection
+            # reacts almost as soon as the phrase ends.
+            blocksize_ms=30,
         )
         self.open_result = result
         return result.stream

@@ -23,6 +23,7 @@ Response panel, so nothing is lost.
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import sys
@@ -36,9 +37,97 @@ _POWERSHELL_SCRIPT = (
     "if ($text) { "
     "Add-Type -AssemblyName System.Speech; "
     "$synth = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
-    "try { $synth.Speak($text) } finally { $synth.Dispose() } "
+    "try { "
+    "if ($env:VYRON_TTS_VOICE) { "
+    "try { $synth.SelectVoice($env:VYRON_TTS_VOICE) } catch {} }; "
+    "$synth.Rate = 1; $synth.Volume = 100; "
+    "$synth.Speak($text) } finally { $synth.Dispose() } "
     "}"
 )
+# Lists installed voices as "name|culture" lines (Alpha 0.12 voice
+# selection + pre-warm: loading System.Speech once here makes the
+# first real reply start faster).
+_LIST_VOICES_SCRIPT = (
+    "Add-Type -AssemblyName System.Speech; "
+    "$synth = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
+    "try { foreach ($v in $synth.GetInstalledVoices()) { "
+    "$i = $v.VoiceInfo; Write-Output ($i.Name + '|' + $i.Culture.Name) "
+    "} } finally { $synth.Dispose() }"
+)
+
+# Preferred voices, best first: natural/neural and Indian-English /
+# Hindi voices sound far less robotic than the legacy defaults.
+_PREFERRED_VOICE_HINTS = (
+    "natural", "neural", "aria", "jenny", "neerja", "prabhat",
+    "heera", "ravi", "kalpana", "hemant", "zira", "david",
+)
+
+
+def choose_voice(voices):
+    """Pick the best installed voice from [(name, culture), ...].
+
+    Hindi / Indian-English first (the user's commands mix Hindi and
+    English), then natural-sounding names, then any English voice.
+    Returns the voice name or None to keep the Windows default.
+    """
+    cleaned = [(str(n).strip(), str(c).strip()) for n, c in voices
+               if str(n).strip()]
+    if not cleaned:
+        return None
+
+    def score(item):
+        name, culture = item
+        low = name.lower()
+        points = 0
+        if culture.lower().startswith("hi"):
+            points += 50
+        elif culture.lower() == "en-in":
+            points += 45
+        elif culture.lower().startswith("en"):
+            points += 20
+        for rank, hint in enumerate(_PREFERRED_VOICE_HINTS):
+            if hint in low:
+                points += 30 - rank
+                break
+        return points
+
+    best = max(cleaned, key=score)
+    return best[0] if score(best) > 0 else None
+
+
+_HINGLISH_WORDS = {
+    "karo", "kar", "kholo", "khol", "batao", "bata", "hai", "ho",
+    "haan", "nahi", "kya", "mera", "meri", "mujhe", "boliye",
+    "sun", "ruko", "band", "chalao", "dhoondo", "kitni", "kitna",
+    "kaise", "theek", "shukriya", "namaste", "bhai", "yaar",
+}
+
+
+def detect_language(text):
+    """'hi' for Hindi/Hinglish text, else 'en' (ack matching)."""
+    text = text or ""
+    if any("\u0900" <= ch <= "\u097f" for ch in text):
+        return "hi"
+    words = set(re.findall(r"[a-z]+", text.lower()))
+    return "hi" if words & _HINGLISH_WORDS else "en"
+
+
+_ACKS = {
+    "en": ("Yes, I'm listening.", "Yes?", "Go ahead."),
+    "hi": ("Haan, sun raha hoon.", "Boliye.", "Ji, boliye."),
+}
+_COMPLETION_ACKS = {"en": "Done.", "hi": "Ho gaya."}
+
+
+def wake_ack(language="en", index=0):
+    """Short rotating wake acknowledgement in the user's language."""
+    options = _ACKS.get(language, _ACKS["en"])
+    return options[index % len(options)]
+
+
+def completion_ack(language="en"):
+    return _COMPLETION_ACKS.get(language, _COMPLETION_ACKS["en"])
+
 
 # Hard caps (Alpha 0.11): a spoken reply is at most two sentences
 # and about ten seconds of speech. Earlier summaries could run to
@@ -126,6 +215,9 @@ class WindowsSpeechTTS:
         self._write_timeout = max(0.05, float(write_timeout))
         self._process: Optional[subprocess.Popen] = None
         self._kill_timer = None
+        self.voice_name: Optional[str] = None
+        self._warmed = False
+        self._warm_lock = threading.Lock()
 
     @property
     def available(self) -> bool:
@@ -142,7 +234,11 @@ class WindowsSpeechTTS:
         if not text or not self.available:
             return False
         self.stop()  # A new reply replaces any speech in progress.
+        env = dict(os.environ)
+        if self.voice_name:
+            env["VYRON_TTS_VOICE"] = self.voice_name
         kwargs: dict = {
+            "env": env,
             "stdin": subprocess.PIPE,
             "stdout": subprocess.DEVNULL,
             "stderr": subprocess.DEVNULL,
@@ -191,6 +287,55 @@ class WindowsSpeechTTS:
             self.stop()  # terminates the hung child, unblocking it
             return False
         return True
+
+    def warm_up(self) -> None:
+        """Pre-load speech + pick the best voice, in background.
+
+        Alpha 0.12: the first PowerShell/System.Speech start is
+        the slow one; doing it when wake listening turns on makes
+        the wake acknowledgement start almost immediately.
+        """
+        if not self.available:
+            return
+        with self._warm_lock:
+            if self._warmed:
+                return
+            self._warmed = True
+
+        def run() -> None:
+            try:
+                kwargs: dict = {
+                    "stdin": subprocess.DEVNULL,
+                    "stdout": subprocess.PIPE,
+                    "stderr": subprocess.DEVNULL,
+                    "timeout": 15,
+                }
+                if self._platform == "win32":
+                    kwargs["creationflags"] = getattr(
+                        subprocess, "CREATE_NO_WINDOW", 0
+                    )
+                result = subprocess.run(
+                    [self._powershell, "-NoProfile",
+                     "-NonInteractive", "-Command",
+                     _LIST_VOICES_SCRIPT],
+                    **kwargs,
+                )
+                voices = []
+                for line in result.stdout.decode(
+                    "utf-8", "replace"
+                ).splitlines():
+                    if "|" in line:
+                        name, culture = line.split("|", 1)
+                        voices.append((name, culture))
+                chosen = choose_voice(voices)
+                if chosen:
+                    self.voice_name = chosen
+            except Exception:
+                pass  # default voice still works
+
+        threading.Thread(
+            target=run, name="vyron-tts-warm", daemon=True
+        ).start()
 
     def stop(self) -> None:
         timer, self._kill_timer = self._kill_timer, None

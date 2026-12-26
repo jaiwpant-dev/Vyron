@@ -74,7 +74,7 @@ from vyron.voice.controller import (
     VoiceState,
     build_default_voice_controller,
 )
-from vyron.voice.tts import spoken_summary
+from vyron.voice.tts import completion_ack, spoken_summary
 
 _TERMINAL_EVENTS = {
     EventType.TASK_COMPLETED,
@@ -609,18 +609,34 @@ class MainWindow(QMainWindow):
                 self.monitor.show_task(task)
                 if event.type in _TERMINAL_EVENTS:
                     self._apply_outcome(task)
+                    # Alpha 0.12: short ack in the user's language
+                    # ("Ho gaya." / "Done."), then a follow-up
+                    # listening window when wake word is on.
+                    followup = self._voice.wake_enabled
                     if task.interpreted_intent == "chat_reply":
                         # Greetings are answered, not reported:
                         # speak the reply itself, not "Done".
                         self._voice.announce(
-                            spoken_summary("", response_body(task))
+                            spoken_summary("", response_body(task)),
+                            followup=followup,
+                        )
+                    elif outcome_kind(task) == "done":
+                        self._voice.announce(
+                            spoken_summary(
+                                completion_ack(
+                                    self._voice.last_language
+                                ),
+                                response_body(task),
+                            ),
+                            followup=followup,
                         )
                     else:
                         self._voice.announce(
                             spoken_summary(
                                 response_headline(task),
                                 response_body(task),
-                            )
+                            ),
+                            followup=followup,
                         )
                     if self._voice.state is VoiceState.WAKE_LISTENING:
                         # Show the outcome briefly, then return the
