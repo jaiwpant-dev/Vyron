@@ -9,7 +9,23 @@ The core loop is: **understand → plan → permission check → execute →
 verify → report**. VYRON is an agent that does work, not a chatbot that
 only describes work.
 
-## Current status: Alpha 0.14.0 (UI overhaul)
+## Current status: Alpha 0.14.1 (proper chat-first layout)
+
+Alpha 0.14.1 fixes the window layout from real laptop use: the
+window now fits the available screen area, so the Windows taskbar
+can no longer cover the chat composer. Chat history is stored
+locally in SQLite (conversations survive restart; titles come from
+the first message; type/send command text and attached-file
+excerpts are never stored) behind a sliding sidebar toggled by the
+hamburger button - new chat, switch, delete and clear history. The
+main area is a clean chat: messages flow from the top, the composer
+(+ attach, Speak, Send) stays fixed at the bottom, and the animated
+orb is a compact header indicator next to the state label. The
+Process panel (execution steps, latest reply, activity log) is
+hidden by default and only appears when you press **Process**;
+confirmation prompts still surface in the chat whenever needed.
+
+## Alpha 0.14.0 (UI overhaul)
 
 Alpha 0.14.0 rebuilds the window around how VYRON is actually used:
 a left navigation rail (Chat, Process, Settings, Floating), a

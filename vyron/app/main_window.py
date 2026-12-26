@@ -30,21 +30,31 @@ history, composer with file attach, Speak and Send), and a separate
 Process panel (Execution Monitor, latest reply, activity log) on the
 right, plus a Settings dialog. All voice, confirmation and engine
 behaviour is unchanged; only the surfaces moved.
+
+Alpha 0.14.1 proper layout: the window fits the available screen
+area (the Windows taskbar can no longer cover the composer), chat
+history is stored locally in SQLite behind a sliding sidebar
+(hamburger toggle, new/switch/delete/clear), the main area is a
+clean chat with a compact orb header, and the Process panel is
+hidden until the user asks for it. Confirmation still surfaces in
+the chat column whenever it is needed.
 """
 
 from __future__ import annotations
 
 import math
 
-from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtCore import QEasingCurve, QPropertyAnimation, Qt, QTimer, Signal
+from PySide6.QtGui import QGuiApplication, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QFrame,
     QFileDialog,
     QHBoxLayout,
     QLabel,
     QListWidget,
+    QListWidgetItem,
     QMainWindow,
+    QMessageBox,
     QProgressBar,
     QPushButton,
     QVBoxLayout,
@@ -102,6 +112,7 @@ class MainWindow(QMainWindow):
         self,
         engine: VyronEngine,
         voice_controller: VoiceController | None = None,
+        chat_repository=None,
     ) -> None:
         super().__init__()
         self._engine = engine
@@ -111,34 +122,45 @@ class MainWindow(QMainWindow):
         self._attachment: Attachment | None = None
         self._chat_replied: set[str] = set()
         self._settings_dialog: SettingsDialog | None = None
+        # Chat history: persistent repository from the engine when
+        # available, otherwise session-only in-memory history.
+        self._chat_repo = chat_repository or getattr(
+            engine, "chat_repository", None
+        )
+        if self._chat_repo is None:
+            from vyron.storage.db import Database
+            from vyron.storage.repositories import ChatRepository
+
+            self._chat_repo = ChatRepository(Database(":memory:"))
+        self._conversation_id: str | None = None
+        self._task_conversations: dict[str, str] = {}
+        self._sidebar_open = True
+        self._sidebar_animation: QPropertyAnimation | None = None
         self.setWindowTitle(f"VYRON {__version__}")
-        self.setMinimumSize(1160, 740)
-        self.resize(1320, 860)
+        # Responsive minimum: usable on small laptop screens, and
+        # the default size is fitted to the available work area
+        # (taskbar excluded) in _fit_to_available_screen().
+        self.setMinimumSize(760, 520)
+        self.resize(1180, 780)
+        self._fit_to_available_screen()
 
         self.orb = OrbWidget()
+        # Compact header orb: present and animated, not dominating.
+        self.orb.setFixedSize(54, 54)
         self._state_label = QLabel("Standby")
         self._state_label.setObjectName("stateLabel")
         self._state_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._hero_state = self._state_label
         title_label = QLabel("VYRON")
         title_label.setObjectName("appTitle")
         version_label = QLabel(f"Version {__version__}")
         version_label.setObjectName("versionLabel")
-        subtitle_label = QLabel("Personal desktop agent")
-        subtitle_label.setObjectName("subtitleLabel")
-        self._hero_state = QLabel("Standby")
-        self._hero_state.setObjectName("heroState")
-        self._hero_state.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        hero_hint = QLabel(
-            "Say 'hey VYRON' with the wake word on, press Speak, "
-            "or type in the chat."
-        )
-        hero_hint.setObjectName("heroHint")
-        hero_hint.setWordWrap(True)
-        hero_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.voice_status_label = QLabel("")
         self.voice_status_label.setObjectName("voiceStatus")
         self.voice_status_label.setWordWrap(True)
-        self.voice_status_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.voice_status_label.setAlignment(
+            Qt.AlignmentFlag.AlignLeft
+        )
         # Live microphone level (Alpha 0.11.1): the bar moves while
         # recording or wake-listening, so "VYRON hears nothing" is
         # visible at a glance instead of looking like a stuck orb.
@@ -150,7 +172,7 @@ class MainWindow(QMainWindow):
         self.mic_level_bar.setFixedHeight(10)
         self.mic_level_label = QLabel("Microphone level: -")
         self.mic_level_label.setObjectName("micLevelLabel")
-        self.mic_level_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.mic_level_label.setAlignment(Qt.AlignmentFlag.AlignLeft)
         # Composer (Alpha 0.14): attach + message field + Speak + Send.
         self.composer = Composer()
         self.input = self.composer.input
@@ -176,7 +198,7 @@ class MainWindow(QMainWindow):
 
         self.wake_button = QPushButton("Wake word: Off")
         self.wake_button.setObjectName("wakeButton")
-        self.wake_button.setFixedHeight(40)
+        self.wake_button.setFixedHeight(36)
         self.wake_button.setToolTip(
             "Hands-free listening for 'hey VYRON'. Detection runs "
             "entirely on this laptop; standby audio never leaves "
@@ -188,26 +210,11 @@ class MainWindow(QMainWindow):
         self.wake_status_label = QLabel("")
         self.wake_status_label.setObjectName("voiceStatus")
         self.wake_status_label.setWordWrap(True)
-        self.wake_status_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.wake_status_label.setAlignment(Qt.AlignmentFlag.AlignLeft)
 
         self.chip_buttons = []
-        for chip_label, chip_command in (
-            ("Calculator", "calculator kholo"),
-            ("Status", "status"),
-            ("Battery", "battery kitni hai"),
-            ("Downloads", "downloads kholo"),
-            ("YouTube", "youtube kholo"),
-            ("Help", "help"),
-        ):
-            chip = QPushButton(chip_label)
-            chip.setObjectName("chipButton")
-            chip.setFixedHeight(28)
-            chip.clicked.connect(
-                lambda _checked=False, cmd=chip_command: self._run_chip(cmd)
-            )
-            self.chip_buttons.append(chip)
 
-        floating_button = QPushButton("Floating assistant")
+        floating_button = QPushButton("Floating")
         floating_button.setFixedHeight(THEME.button_height_small)
         floating_button.clicked.connect(self._toggle_floating)
         self.mute_button = QPushButton()
@@ -241,138 +248,135 @@ class MainWindow(QMainWindow):
         self._log_toggle.setObjectName("collapseToggle")
         self._log_toggle.clicked.connect(self._toggle_log)
 
-        # ---- Alpha 0.14 layout -------------------------------------
-        # Left navigation rail | orb column | chat | process panel.
-        rail = QFrame()
-        rail.setObjectName("navRail")
-        rail.setFixedWidth(78)
-        rail_layout = QVBoxLayout(rail)
-        rail_layout.setContentsMargins(8, 16, 8, 16)
-        rail_layout.setSpacing(10)
-        logo = QLabel("V")
-        logo.setObjectName("railLogo")
-        logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        rail_layout.addWidget(logo)
-        self.nav_chat_button = QPushButton("💬\nChat")
-        self.nav_chat_button.setObjectName("navButtonActive")
-        self.nav_chat_button.setToolTip("Chat with VYRON")
-        self.nav_chat_button.clicked.connect(
-            lambda: self.input.setFocus()
-        )
-        self.nav_process_button = QPushButton("◉\nProcess")
-        self.nav_process_button.setObjectName("navButton")
+        # ---- Alpha 0.14.1 layout -----------------------------------
+        # Header (hamburger, compact orb, state, actions) over
+        # sliding history sidebar | clean chat | process (hidden).
+        self.sidebar_toggle_button = QPushButton("☰")
+        self.sidebar_toggle_button.setObjectName("headerButton")
+        self.sidebar_toggle_button.setFixedSize(40, 40)
+        self.sidebar_toggle_button.setToolTip("Chat history")
+        self.sidebar_toggle_button.clicked.connect(self._toggle_sidebar)
+        self.nav_chat_button = self.sidebar_toggle_button
+        self.nav_process_button = QPushButton("Process")
+        self.nav_process_button.setObjectName("headerButton")
+        self.nav_process_button.setFixedHeight(40)
         self.nav_process_button.setToolTip(
-            "Show or hide the Process panel"
+            "Show or hide what VYRON is doing, step by step"
         )
-        self.nav_settings_button = QPushButton("⚙\nSettings")
-        self.nav_settings_button.setObjectName("navButton")
-        self.nav_settings_button.setToolTip(
-            "Voice language, wake word, speech engine and brain"
-        )
+        self.nav_settings_button = QPushButton("⚙")
+        self.nav_settings_button.setObjectName("headerButton")
+        self.nav_settings_button.setFixedSize(40, 40)
+        self.nav_settings_button.setToolTip("Settings")
         self.nav_settings_button.clicked.connect(self._open_settings)
-        self.nav_floating_button = QPushButton("⬒\nFloating")
-        self.nav_floating_button.setObjectName("navButton")
-        self.nav_floating_button.setToolTip("Floating assistant")
-        self.nav_floating_button.clicked.connect(self._toggle_floating)
-        for nav in (
-            self.nav_chat_button, self.nav_process_button,
-            self.nav_settings_button, self.nav_floating_button,
-        ):
-            nav.setFixedHeight(58)
-            rail_layout.addWidget(nav)
-        rail_layout.addStretch(1)
-        rail_version = QLabel(__version__.replace("-alpha", ""))
-        rail_version.setObjectName("railVersion")
-        rail_version.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        rail_layout.addWidget(rail_version)
+        self.nav_floating_button = floating_button
+        self.nav_floating_button.setObjectName("headerButton")
+        self.nav_floating_button.setFixedHeight(40)
 
-        # Orb column: VYRON's face, state and voice controls.
-        hero = QFrame()
-        hero.setObjectName("heroPanel")
-        hero.setFixedWidth(300)
-        hero_layout = QVBoxLayout(hero)
-        hero_layout.setContentsMargins(20, 22, 20, 20)
-        hero_layout.setSpacing(THEME.spacing_md)
-        hero_layout.addWidget(title_label, alignment=Qt.AlignmentFlag.AlignHCenter)
-        hero_layout.addWidget(subtitle_label, alignment=Qt.AlignmentFlag.AlignHCenter)
-        hero_layout.addWidget(self.orb, alignment=Qt.AlignmentFlag.AlignHCenter)
-        hero_layout.addWidget(self._hero_state)
-        hero_layout.addWidget(hero_hint)
-        hero_layout.addWidget(self.mic_level_bar)
-        hero_layout.addWidget(self.mic_level_label)
-        hero_layout.addWidget(self.voice_status_label)
-        hero_layout.addWidget(self.wake_button)
-        hero_layout.addWidget(self.wake_status_label)
-        hero_layout.addStretch(1)
-        hero_layout.addWidget(self.mute_button)
-        hero_layout.addWidget(stop_speaking_button)
-        hero_layout.addWidget(version_label, alignment=Qt.AlignmentFlag.AlignHCenter)
+        header = QHBoxLayout()
+        header.setContentsMargins(4, 0, 4, 0)
+        header.setSpacing(THEME.spacing_sm)
+        header.addWidget(self.sidebar_toggle_button)
+        header.addWidget(self.orb)
+        header.addWidget(title_label)
+        header.addWidget(self._state_label)
+        header.addStretch(1)
+        header.addWidget(self.wake_button)
+        header.addWidget(self.nav_process_button)
+        header.addWidget(self.nav_floating_button)
+        header.addWidget(self.nav_settings_button)
 
-        # Centre: chat section.
+        # Sliding history sidebar.
+        self.sidebar = QFrame()
+        self.sidebar.setObjectName("historySidebar")
+        self.sidebar.setMinimumWidth(0)
+        self.sidebar.setMaximumWidth(264)
+        sidebar_layout = QVBoxLayout(self.sidebar)
+        sidebar_layout.setContentsMargins(12, 14, 12, 12)
+        sidebar_layout.setSpacing(THEME.spacing_sm)
+        self.new_chat_button = QPushButton("＋  New chat")
+        self.new_chat_button.setObjectName("newChatButton")
+        self.new_chat_button.setFixedHeight(40)
+        self.new_chat_button.clicked.connect(self.new_chat)
+        sidebar_layout.addWidget(self.new_chat_button)
+        self.conversation_list = QListWidget()
+        self.conversation_list.setObjectName("conversationList")
+        self.conversation_list.setFocusPolicy(
+            Qt.FocusPolicy.NoFocus
+        )
+        self.conversation_list.itemClicked.connect(
+            self._on_conversation_clicked
+        )
+        sidebar_layout.addWidget(self.conversation_list, stretch=1)
+        sidebar_actions = QHBoxLayout()
+        sidebar_actions.setSpacing(THEME.spacing_sm)
+        self.delete_chat_button = QPushButton("Delete")
+        self.delete_chat_button.setObjectName("sidebarActionButton")
+        self.delete_chat_button.setToolTip("Delete this chat")
+        self.delete_chat_button.clicked.connect(
+            lambda: self.delete_current_chat(confirm=True)
+        )
+        self.clear_history_button = QPushButton("Clear history")
+        self.clear_history_button.setObjectName("sidebarActionButton")
+        self.clear_history_button.clicked.connect(
+            lambda: self.clear_chat_history(confirm=True)
+        )
+        sidebar_actions.addWidget(self.delete_chat_button)
+        sidebar_actions.addWidget(self.clear_history_button)
+        sidebar_layout.addLayout(sidebar_actions)
+        sidebar_layout.addWidget(self.mic_level_bar)
+        sidebar_layout.addWidget(self.mic_level_label)
+        sidebar_layout.addWidget(self.voice_status_label)
+        sidebar_layout.addWidget(self.wake_status_label)
+        sidebar_layout.addWidget(self.mute_button)
+        sidebar_layout.addWidget(stop_speaking_button)
+        sidebar_layout.addWidget(version_label)
+
+        # Centre: clean chat, composer fixed at the bottom.
         self.chat = ChatPanel()
-        chat_header = QHBoxLayout()
-        chat_header.setSpacing(THEME.spacing_sm)
-        chat_title = QLabel("Chat")
-        chat_title.setObjectName("panelHeading")
-        chat_header.addWidget(chat_title)
-        chat_header.addStretch(1)
-        chat_header.addWidget(self._state_label)
-        chips_row = QHBoxLayout()
-        chips_row.setSpacing(THEME.spacing_sm)
-        for chip in self.chip_buttons:
-            chips_row.addWidget(chip)
-        chips_row.addStretch(1)
         centre_column = QVBoxLayout()
-        centre_column.setSpacing(THEME.spacing_md)
-        centre_column.addLayout(chat_header)
+        centre_column.setSpacing(THEME.spacing_sm)
         centre_column.addWidget(self.chat, stretch=1)
         centre_column.addWidget(self.confirmation)
-        centre_column.addLayout(chips_row)
         centre_column.addWidget(self.composer)
 
-        # Right: Process panel (monitor, latest reply, activity).
+        # Right: Process panel, hidden until asked for.
         self.process_panel = QFrame()
         self.process_panel.setObjectName("processPanel")
-        self.process_panel.setFixedWidth(330)
+        self.process_panel.setFixedWidth(320)
         process_layout = QVBoxLayout(self.process_panel)
         process_layout.setContentsMargins(14, 16, 14, 16)
         process_layout.setSpacing(THEME.spacing_md)
         process_title = QLabel("Process")
         process_title.setObjectName("panelHeading")
-        process_hint = QLabel(
-            "What VYRON is doing, step by step. Closing this panel "
-            "never stops a task."
-        )
-        process_hint.setObjectName("processHint")
-        process_hint.setWordWrap(True)
         log_row = QHBoxLayout()
         log_row.setContentsMargins(0, 0, 0, 0)
         log_row.addWidget(self._log_toggle)
         log_row.addStretch(1)
         process_layout.addWidget(process_title)
-        process_layout.addWidget(process_hint)
         process_layout.addWidget(self.monitor)
         process_layout.addWidget(self.response, stretch=1)
         process_layout.addLayout(log_row)
         process_layout.addWidget(self._log)
+        self.process_panel.setVisible(False)
         self.nav_process_button.clicked.connect(
             self._toggle_process_panel
         )
 
         main_row = QHBoxLayout()
         main_row.setSpacing(THEME.spacing_md)
-        main_row.addWidget(rail)
-        main_row.addWidget(hero)
+        main_row.addWidget(self.sidebar)
         main_row.addLayout(centre_column, stretch=1)
         main_row.addWidget(self.process_panel)
 
         root = QVBoxLayout()
-        root.setContentsMargins(14, 14, 14, 14)
-        root.setSpacing(0)
+        root.setContentsMargins(12, 10, 12, 12)
+        root.setSpacing(THEME.spacing_sm)
+        root.addLayout(header)
         root.addLayout(main_row, stretch=1)
         container = QWidget()
         container.setLayout(root)
         self.setCentralWidget(container)
+        self._load_initial_conversation()
 
         self._floating = FloatingWidget(engine)
         self._floating.stop_button.clicked.connect(self._voice.stop_speaking)
@@ -406,6 +410,174 @@ class MainWindow(QMainWindow):
             self._on_voice_state(VoiceState.WAKE_LISTENING.value)
         self.input.setFocus()
 
+
+    # -- window sizing (Alpha 0.14.1) ---------------------------------
+
+    def _fit_to_available_screen(self) -> None:
+        """Fit inside the available work area (taskbar excluded).
+
+        The composer sits at the bottom of the window, so a window
+        taller than the work area hides it behind the Windows
+        taskbar. Size to at most the available geometry and centre
+        within it.
+        """
+        screen = QGuiApplication.primaryScreen()
+        if screen is None:
+            return
+        available = screen.availableGeometry()
+        if available.width() <= 0 or available.height() <= 0:
+            return
+        width = min(1180, max(760, available.width() - 24))
+        height = min(780, max(520, available.height() - 24))
+        width = min(width, available.width())
+        height = min(height, available.height())
+        self.resize(width, height)
+        x = available.x() + max(0, (available.width() - width) // 2)
+        y = available.y() + max(0, (available.height() - height) // 2)
+        self.move(x, y)
+
+    def showEvent(self, event) -> None:  # noqa: N802 - Qt naming
+        super().showEvent(event)
+        # Clamp once shown, in case the screen/taskbar changed
+        # between construction and display.
+        screen = QGuiApplication.primaryScreen()
+        if screen is None:
+            return
+        available = screen.availableGeometry()
+        if (
+            self.width() > available.width()
+            or self.height() > available.height()
+            or not available.contains(self.frameGeometry())
+        ):
+            self._fit_to_available_screen()
+
+    # -- sliding history sidebar ---------------------------------------
+
+    @property
+    def sidebar_open(self) -> bool:
+        return self._sidebar_open
+
+    def _toggle_sidebar(self) -> None:
+        self.set_sidebar_open(not self._sidebar_open)
+
+    def set_sidebar_open(self, open_: bool, animate: bool = True) -> None:
+        self._sidebar_open = open_
+        target = 264 if open_ else 0
+        if not animate:
+            self.sidebar.setMaximumWidth(target)
+            self.sidebar.setVisible(open_)
+            return
+        if open_:
+            self.sidebar.setVisible(True)
+        animation = QPropertyAnimation(
+            self.sidebar, b"maximumWidth", self
+        )
+        animation.setDuration(220)
+        animation.setStartValue(self.sidebar.maximumWidth())
+        animation.setEndValue(target)
+        animation.setEasingCurve(QEasingCurve.Type.InOutCubic)
+        if not open_:
+            animation.finished.connect(
+                lambda: self.sidebar.setVisible(False)
+            )
+        self._sidebar_animation = animation
+        animation.start()
+
+    # -- chat history ---------------------------------------------------
+
+    def _load_initial_conversation(self) -> None:
+        conversations = []
+        try:
+            conversations = self._chat_repo.list_conversations()
+        except Exception:
+            conversations = []
+        if conversations:
+            self._conversation_id = conversations[0]["id"]
+            self.chat.load_messages(
+                self._chat_repo.list_messages(self._conversation_id)
+            )
+        self._refresh_conversation_list()
+
+    def _refresh_conversation_list(self) -> None:
+        try:
+            conversations = self._chat_repo.list_conversations()
+        except Exception:
+            conversations = []
+        self.conversation_list.clear()
+        for conversation in conversations:
+            item = QListWidgetItem(conversation["title"])
+            item.setData(
+                Qt.ItemDataRole.UserRole, conversation["id"]
+            )
+            item.setToolTip(conversation["title"])
+            self.conversation_list.addItem(item)
+            if conversation["id"] == self._conversation_id:
+                self.conversation_list.setCurrentItem(item)
+
+    def _ensure_conversation(self) -> str:
+        if self._conversation_id is None:
+            self._conversation_id = self._chat_repo.create_conversation()
+        return self._conversation_id
+
+    def _store_message(
+        self, conversation_id: str | None, role: str, text: str
+    ) -> None:
+        if not conversation_id:
+            return
+        try:
+            self._chat_repo.add_message(conversation_id, role, text)
+        except Exception:
+            # History must never break the conversation itself.
+            pass
+        self._refresh_conversation_list()
+
+    def new_chat(self) -> None:
+        self._conversation_id = None
+        self.chat.clear()
+        self._refresh_conversation_list()
+        self.input.setFocus()
+
+    def open_conversation(self, conversation_id: str) -> None:
+        self._conversation_id = conversation_id
+        try:
+            messages = self._chat_repo.list_messages(conversation_id)
+        except Exception:
+            messages = []
+        self.chat.load_messages(messages)
+        self._refresh_conversation_list()
+        self.input.setFocus()
+
+    def _on_conversation_clicked(self, item) -> None:
+        conversation_id = item.data(Qt.ItemDataRole.UserRole)
+        if conversation_id and conversation_id != self._conversation_id:
+            self.open_conversation(conversation_id)
+
+    def delete_current_chat(self, confirm: bool = False) -> None:
+        if self._conversation_id is None:
+            return
+        if confirm and QMessageBox.question(
+            self, "Delete chat", "Delete this chat from history?"
+        ) != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            self._chat_repo.delete_conversation(self._conversation_id)
+        except Exception:
+            pass
+        self.new_chat()
+
+    def clear_chat_history(self, confirm: bool = False) -> None:
+        if confirm and QMessageBox.question(
+            self,
+            "Clear history",
+            "Delete all stored chats from this laptop?",
+        ) != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            self._chat_repo.clear_all()
+        except Exception:
+            pass
+        self.new_chat()
+
     # -- actions -----------------------------------------------------------
 
     def _submit(self) -> None:
@@ -420,6 +592,9 @@ class MainWindow(QMainWindow):
         if attachment is not None:
             display += f"\n📎 {attachment.name}"
         self.chat.add_message("user", display)
+        conversation_id = self._ensure_conversation()
+        # Display text only: attachment excerpts are never stored.
+        self._store_message(conversation_id, "user", display)
         engine_text = text
         if attachment is not None:
             # The excerpt is included only now, in the message the
@@ -441,6 +616,7 @@ class MainWindow(QMainWindow):
             self._log.scrollToBottom()
             return
         self._current_task_id = task.id
+        self._task_conversations[task.id] = conversation_id
         self.response.show_task(task)
         self.monitor.show_task(task)
 
@@ -700,6 +876,7 @@ class MainWindow(QMainWindow):
         self._refresh_voice_status()
         self.response.show_message("Voice input unavailable", message)
         self.chat.add_message("vyron", message)
+        self._store_message(self._conversation_id, "vyron", message)
         self._log.addItem(f"Voice: {message}")
         self._log.scrollToBottom()
         self.mic_button.setText(f"●  Speak ({MIC_SHORTCUT})")
@@ -749,7 +926,29 @@ class MainWindow(QMainWindow):
                             reply = response_headline(task)
                         # Attached-file excerpts belong to the
                         # request, never echoed back into chat.
-                        self.chat.add_message("vyron", reply)
+                        task_conversation = (
+                            self._task_conversations.pop(task.id, None)
+                        )
+                        local_only = any(
+                            step.tool_name in (
+                                "read_current_page",
+                                "type_into_page",
+                                "send_message",
+                            )
+                            for step in task.plan_steps
+                        )
+                        self._store_message(
+                            task_conversation,
+                            "vyron",
+                            "Local-only browser action "
+                            "(content not stored)."
+                            if local_only
+                            else reply,
+                        )
+                        if task_conversation in (
+                            None, self._conversation_id
+                        ):
+                            self.chat.add_message("vyron", reply)
                     # Alpha 0.12: short ack in the user's language
                     # ("Ho gaya." / "Done."), then a follow-up
                     # listening window when wake word is on.

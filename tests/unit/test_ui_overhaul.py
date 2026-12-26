@@ -94,13 +94,14 @@ class UiOverhaulTests(UiSmokeTests):
         dialog.close()
 
     def test_process_panel_toggle_and_rail(self):
-        self.assertTrue(self.window.process_panel.isVisible())
-        self.window.nav_process_button.click()
-        self.app.processEvents()
+        # Alpha 0.14.1: hidden by default, only on user toggle.
         self.assertFalse(self.window.process_panel.isVisible())
         self.window.nav_process_button.click()
         self.app.processEvents()
         self.assertTrue(self.window.process_panel.isVisible())
+        self.window.nav_process_button.click()
+        self.app.processEvents()
+        self.assertFalse(self.window.process_panel.isVisible())
         self.assertTrue(self.window.nav_settings_button.isVisible())
         self.assertTrue(self.window.nav_chat_button.isVisible())
 

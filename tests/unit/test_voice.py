@@ -582,10 +582,9 @@ class VoiceUiSmokeTests(unittest.TestCase):
         self.assertTrue(window.mic_button.isVisible())
         self.assertTrue(window.mic_button.isEnabled())
         self.assertGreaterEqual(window.mic_button.height(), 48)
-        labels = [chip.text() for chip in window.chip_buttons]
-        self.assertIn("Status", labels)
-        status_chip = window.chip_buttons[labels.index("Status")]
-        status_chip.click()
+        # Alpha 0.14.1: suggestion chips removed; typed status works.
+        window.input.setText("status")
+        window.send_button.click()
         self.assertTrue(
             self._pump_until(
                 lambda: window.response.headline_text.startswith("Done")

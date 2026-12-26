@@ -24,11 +24,7 @@ from PySide6.QtWidgets import (
 
 from vyron.app.theme import THEME
 
-WELCOME_MESSAGE = (
-    "Hello, I am VYRON. Say 'hey VYRON' with the wake word on, "
-    "press Speak, or type below. Ask me something, or give me a "
-    "command - for example 'calculator kholo' or 'kaise ho'."
-)
+WELCOME_MESSAGE = "Hello, I am VYRON."
 
 
 class _Bubble(QFrame):
@@ -66,9 +62,6 @@ class ChatPanel(QFrame):
         self.setObjectName("chatPanel")
         self._messages: list[tuple[str, str]] = []
 
-        title = QLabel("CHAT")
-        title.setObjectName("sectionTitle")
-
         self._history_widget = QWidget()
         self._history_widget.setObjectName("chatHistory")
         self._history = QVBoxLayout(self._history_widget)
@@ -91,10 +84,7 @@ class ChatPanel(QFrame):
             THEME.spacing_lg, THEME.spacing_md,
         )
         layout.setSpacing(THEME.spacing_sm)
-        layout.addWidget(title)
         layout.addWidget(self._scroll, stretch=1)
-
-        self.add_message("vyron", WELCOME_MESSAGE)
 
     # -- messages ------------------------------------------------------
 
@@ -125,6 +115,12 @@ class ChatPanel(QFrame):
     def messages(self) -> list[tuple[str, str]]:
         return list(self._messages)
 
+    def load_messages(self, messages) -> None:
+        """Replace the visible history (switching conversations)."""
+        self.clear()
+        for role, text in messages:
+            self.add_message(role, text)
+
     def clear(self) -> None:
         self._messages.clear()
         while self._history.count() > 1:
@@ -135,8 +131,12 @@ class ChatPanel(QFrame):
                     child = layout.takeAt(0)
                     widget = child.widget()
                     if widget is not None:
+                        # Detach immediately: deleteLater alone
+                        # leaves stale bubbles painted on resize.
+                        widget.setParent(None)
                         widget.deleteLater()
-        self.add_message("vyron", WELCOME_MESSAGE)
+                layout.deleteLater()
+        # Empty state: a clean window, no instructional clutter.
 
 
 class Composer(QFrame):
@@ -170,7 +170,7 @@ class Composer(QFrame):
 
         self.attach_button = QPushButton("+")
         self.attach_button.setObjectName("attachButton")
-        self.attach_button.setFixedSize(52, 52)
+        self.attach_button.setFixedSize(48, 48)
         self.attach_button.setToolTip(
             "Attach a file. Text files are read on this laptop and "
             "included only in the message you send; images and "
@@ -181,20 +181,20 @@ class Composer(QFrame):
         self.input = QLineEdit()
         self.input.setObjectName("commandInput")
         self.input.setPlaceholderText(
-            "Message VYRON — ask something, or give a command…"
+            "Message VYRON"
         )
-        self.input.setFixedHeight(52)
+        self.input.setFixedHeight(48)
         self.input.returnPressed.connect(self.submit_requested.emit)
 
         self.mic_button = QPushButton("●  Speak (F9)")
         self.mic_button.setObjectName("micButton")
-        self.mic_button.setFixedHeight(52)
-        self.mic_button.setMinimumWidth(150)
+        self.mic_button.setFixedHeight(48)
+        self.mic_button.setMinimumWidth(132)
         self.mic_button.clicked.connect(self.mic_requested.emit)
 
         self.send_button = QPushButton("Send")
         self.send_button.setObjectName("sendButton")
-        self.send_button.setFixedHeight(52)
+        self.send_button.setFixedHeight(48)
         self.send_button.setMinimumWidth(84)
         self.send_button.clicked.connect(self.submit_requested.emit)
 

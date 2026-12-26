@@ -98,7 +98,7 @@ class Theme:
         }}
         QLabel {{ background: transparent; color: {self.text}; }}
         #appTitle {{
-            font-size: {self.font_title_pt}pt;
+            font-size: 15pt;
             font-weight: bold;
             letter-spacing: 2px;
         }}
@@ -397,6 +397,51 @@ class Theme:
         }}
         QCheckBox::indicator:checked {{
             background: {self.accent_deep}; border-color: {self.accent};
+        }}
+
+        /* Alpha 0.14.1: header, sliding history sidebar, clean chat */
+        #headerButton {{
+            background: transparent; border: 1px solid transparent;
+            border-radius: 12px; color: {self.text_muted};
+            font-size: 11pt; padding: 6px 12px;
+        }}
+        #headerButton:hover {{
+            color: {self.text}; background: {self.surface_muted};
+            border-color: {self.border};
+        }}
+        #historySidebar {{
+            background: {self.surface};
+            border: 1px solid {self.border};
+            border-radius: 18px;
+        }}
+        #historySidebar QLabel {{ background: transparent; }}
+        #newChatButton {{
+            background: {self.accent_soft};
+            border: 1px solid {self.accent_deep};
+            border-radius: 14px; color: {self.text}; font-weight: bold;
+        }}
+        #newChatButton:hover {{ border-color: {self.accent}; }}
+        #conversationList {{
+            background: transparent; border: none; padding: 2px;
+        }}
+        #conversationList::item {{
+            padding: 9px 10px; border-radius: 10px;
+            color: {self.text_muted};
+        }}
+        #conversationList::item:hover {{
+            background: {self.surface_muted}; color: {self.text};
+        }}
+        #conversationList::item:selected {{
+            background: {self.accent_soft}; color: {self.text};
+        }}
+        #sidebarActionButton {{
+            background: transparent; border: 1px solid {self.border};
+            border-radius: 10px; color: {self.text_muted};
+            font-size: {self.font_small_pt}pt; padding: 6px 8px;
+        }}
+        #sidebarActionButton:hover {{ color: {self.text}; }}
+        #chatPanel {{
+            background: transparent; border: none;
         }}
                 """
 

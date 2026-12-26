@@ -11,7 +11,7 @@ from vyron.config.settings import Settings
 from vyron.core.confirmation import ConfirmationBroker
 from vyron.core.engine import VyronEngine
 from vyron.storage.db import Database
-from vyron.storage.repositories import TaskRepository
+from vyron.storage.repositories import ChatRepository, TaskRepository
 from vyron.tools.builtin import (
     HELP_TEXT_NO_BRAIN,
     HELP_TEXT_WITH_BRAIN,
@@ -53,9 +53,12 @@ def build_engine(settings: Settings | None = None) -> VyronEngine:
     """Build a fully wired engine (also used by tests and future CLI)."""
     settings = settings or Settings.from_env()
     repository: TaskRepository | None = None
+    chat_repository: ChatRepository | None = None
     if settings.history_enabled:
         try:
-            repository = TaskRepository(Database(settings.database_path))
+            database = Database(settings.database_path)
+            repository = TaskRepository(database)
+            chat_repository = ChatRepository(database)
         except Exception:
             # A corrupt or unwritable history database must never
             # stop VYRON from starting: run without history instead.
@@ -68,6 +71,7 @@ def build_engine(settings: Settings | None = None) -> VyronEngine:
                 file=sys.stderr,
             )
             repository = None
+            chat_repository = None
 
     engine_holder: dict[str, VyronEngine] = {}
 
@@ -102,6 +106,8 @@ def build_engine(settings: Settings | None = None) -> VyronEngine:
         confirmation_broker=broker,
     )
     engine_holder["engine"] = engine
+    # Local chat history for the UI sidebar (same database).
+    engine.chat_repository = chat_repository
     if repository is not None:
         engine.bus.subscribe(repository.save_event)
     return engine

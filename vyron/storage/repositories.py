@@ -197,3 +197,137 @@ class PreferenceRepository:
                 (key, value),
             )
             self._db.connection.commit()
+
+
+class ChatRepository:
+    """Local chat history: conversations and their messages.
+
+    Stored only in the local SQLite database. The same redaction
+    rules as task history apply: type/send-message command text is
+    never persisted, and callers pass display text only, so attached
+    file excerpts never reach storage either.
+    """
+
+    _MAX_TEXT = 4000
+    _MAX_TITLE = 48
+
+    def __init__(self, db: Database) -> None:
+        self._db = db
+
+    @staticmethod
+    def _now() -> str:
+        from datetime import datetime, timezone
+
+        return datetime.now(timezone.utc).isoformat()
+
+    @classmethod
+    def _title_from(cls, text: str) -> str:
+        title = " ".join(text.split())
+        # Drop the attachment marker line from the title.
+        title = title.split("📎")[0].strip()
+        if len(title) > cls._MAX_TITLE:
+            title = title[: cls._MAX_TITLE - 1].rstrip() + "…"
+        return title or "New chat"
+
+    @staticmethod
+    def _redact(role: str, text: str) -> str:
+        if role == "user":
+            routed = route(text)
+            if routed.matched and routed.tool_name in _TEXT_TOOLS:
+                return f"{routed.tool_name} command (text not stored)"
+        return text
+
+    def create_conversation(self) -> str:
+        import uuid
+
+        conversation_id = uuid.uuid4().hex
+        now = self._now()
+        with self._db.lock:
+            self._db.connection.execute(
+                "INSERT INTO conversations (id, title, created_at,"
+                " updated_at) VALUES (?, 'New chat', ?, ?)",
+                (conversation_id, now, now),
+            )
+            self._db.connection.commit()
+        return conversation_id
+
+    def list_conversations(self, limit: int = 100) -> list[dict[str, Any]]:
+        with self._db.lock:
+            rows = self._db.connection.execute(
+                "SELECT c.id, c.title, c.created_at, c.updated_at,"
+                " COUNT(m.id) AS message_count"
+                " FROM conversations c"
+                " LEFT JOIN chat_messages m"
+                "   ON m.conversation_id = c.id"
+                " GROUP BY c.id"
+                " HAVING message_count > 0"
+                " ORDER BY c.updated_at DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def list_messages(
+        self, conversation_id: str
+    ) -> list[tuple[str, str]]:
+        with self._db.lock:
+            rows = self._db.connection.execute(
+                "SELECT role, text FROM chat_messages"
+                " WHERE conversation_id=? ORDER BY id",
+                (conversation_id,),
+            ).fetchall()
+        return [(row[0], row[1]) for row in rows]
+
+    def add_message(
+        self, conversation_id: str, role: str, text: str
+    ) -> None:
+        role = "user" if role == "user" else "vyron"
+        stored = self._redact(role, (text or "").strip())[: self._MAX_TEXT]
+        if not stored:
+            return
+        now = self._now()
+        with self._db.lock:
+            conn = self._db.connection
+            first = conn.execute(
+                "SELECT COUNT(*) FROM chat_messages"
+                " WHERE conversation_id=?",
+                (conversation_id,),
+            ).fetchone()[0] == 0
+            conn.execute(
+                "INSERT INTO chat_messages"
+                " (conversation_id, role, text, created_at)"
+                " VALUES (?, ?, ?, ?)",
+                (conversation_id, role, stored, now),
+            )
+            if first and role == "user":
+                conn.execute(
+                    "UPDATE conversations SET title=?, updated_at=?"
+                    " WHERE id=?",
+                    (self._title_from(stored), now, conversation_id),
+                )
+            else:
+                conn.execute(
+                    "UPDATE conversations SET updated_at=? WHERE id=?",
+                    (now, conversation_id),
+                )
+            conn.commit()
+
+    def delete_conversation(self, conversation_id: str) -> None:
+        with self._db.lock:
+            conn = self._db.connection
+            conn.execute(
+                "DELETE FROM chat_messages WHERE conversation_id=?",
+                (conversation_id,),
+            )
+            conn.execute(
+                "DELETE FROM conversations WHERE id=?",
+                (conversation_id,),
+            )
+            conn.commit()
+
+    def clear_all(self) -> None:
+        """Delete every stored conversation. Preferences are kept."""
+        with self._db.lock:
+            conn = self._db.connection
+            conn.execute("DELETE FROM chat_messages")
+            conn.execute("DELETE FROM conversations")
+            conn.commit()

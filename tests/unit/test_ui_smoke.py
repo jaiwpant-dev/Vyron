@@ -216,6 +216,11 @@ class UiSmokeTests(unittest.TestCase):
         self.assertFalse(self.window.confirmation.isVisible())
 
     def test_collapsing_monitor_and_log_defaults(self):
+        # Alpha 0.14.1: Process panel hidden until toggled.
+        self.assertFalse(self.window.process_panel.isVisible())
+        self.window.nav_process_button.click()
+        self.app.processEvents()
+        self.assertTrue(self.window.process_panel.isVisible())
         self.assertTrue(self.window.monitor.body_visible)
         self.window.monitor._toggle_body()
         self.assertFalse(self.window.monitor.body_visible)
