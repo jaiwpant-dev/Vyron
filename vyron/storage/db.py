@@ -67,6 +67,10 @@ _MIGRATIONS: list[str] = [
     CREATE INDEX IF NOT EXISTS idx_chat_messages_conversation
         ON chat_messages(conversation_id, id);
     """,
+    # Alpha 0.15: archived conversations (History page).
+    """
+    ALTER TABLE conversations ADD COLUMN archived INTEGER NOT NULL DEFAULT 0;
+    """,
 ]
 
 

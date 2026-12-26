@@ -1,4 +1,4 @@
-"""Chat section (Alpha 0.14): message bubbles + composer.
+"""Chat section (Alpha 0.15): message bubbles + composer.
 
 The conversation gets its own surface, separate from the Process
 (Execution Monitor) panel: user and VYRON messages appear as bubbles
@@ -10,6 +10,7 @@ and Send - the layout people expect from a modern assistant.
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -28,6 +29,8 @@ WELCOME_MESSAGE = "Hello, I am VYRON."
 
 
 class _Bubble(QFrame):
+    speak_requested = Signal(str)
+
     def __init__(self, role: str, text: str, parent=None) -> None:
         super().__init__(parent)
         self.role = role
@@ -48,14 +51,36 @@ class _Bubble(QFrame):
             Qt.TextInteractionFlag.TextSelectableByMouse
         )
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(14, 9, 14, 10)
+        layout.setContentsMargins(14, 9, 14, 8)
         layout.setSpacing(2)
         layout.addWidget(sender)
         layout.addWidget(body)
+        actions = QHBoxLayout()
+        actions.setContentsMargins(0, 0, 0, 0)
+        actions.setSpacing(2)
+        copy_button = QPushButton("Copy")
+        copy_button.setObjectName("bubbleAction")
+        copy_button.setToolTip("Copy this message")
+        copy_button.clicked.connect(
+            lambda: QGuiApplication.clipboard().setText(text)
+        )
+        actions.addWidget(copy_button)
+        if role != "user":
+            speak_button = QPushButton("Speak")
+            speak_button.setObjectName("bubbleAction")
+            speak_button.setToolTip("Read this reply aloud")
+            speak_button.clicked.connect(
+                lambda: self.speak_requested.emit(text)
+            )
+            actions.addWidget(speak_button)
+        actions.addStretch(1)
+        layout.addLayout(actions)
 
 
 class ChatPanel(QFrame):
     """Scrolling conversation history with message bubbles."""
+
+    speak_requested = Signal(str)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -95,12 +120,17 @@ class ChatPanel(QFrame):
         role = "user" if role == "user" else "vyron"
         self._messages.append((role, text))
         bubble = _Bubble(role, text)
+        bubble.speak_requested.connect(self.speak_requested.emit)
         row = QHBoxLayout()
         row.setContentsMargins(0, 0, 0, 0)
         if role == "user":
             row.addStretch(1)
             row.addWidget(bubble)
         else:
+            avatar = QLabel("◉")
+            avatar.setObjectName("bubbleSender")
+            avatar.setToolTip("VYRON")
+            row.addWidget(avatar, alignment=Qt.AlignmentFlag.AlignTop)
             row.addWidget(bubble)
             row.addStretch(1)
         # Insert before the trailing stretch.
@@ -181,21 +211,21 @@ class Composer(QFrame):
         self.input = QLineEdit()
         self.input.setObjectName("commandInput")
         self.input.setPlaceholderText(
-            "Message VYRON"
+            "Type your message..."
         )
         self.input.setFixedHeight(48)
         self.input.returnPressed.connect(self.submit_requested.emit)
 
-        self.mic_button = QPushButton("●  Speak (F9)")
+        self.mic_button = QPushButton("🎙  Speak (F9)")
         self.mic_button.setObjectName("micButton")
         self.mic_button.setFixedHeight(48)
-        self.mic_button.setMinimumWidth(132)
+        self.mic_button.setMinimumWidth(118)
         self.mic_button.clicked.connect(self.mic_requested.emit)
 
         self.send_button = QPushButton("Send")
         self.send_button.setObjectName("sendButton")
         self.send_button.setFixedHeight(48)
-        self.send_button.setMinimumWidth(84)
+        self.send_button.setMinimumWidth(72)
         self.send_button.clicked.connect(self.submit_requested.emit)
 
         chip_row = QHBoxLayout()
@@ -212,7 +242,7 @@ class Composer(QFrame):
         row.addWidget(self.send_button)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setContentsMargins(10, 8, 10, 8)
         layout.setSpacing(6)
         layout.addLayout(chip_row)
         layout.addLayout(row)

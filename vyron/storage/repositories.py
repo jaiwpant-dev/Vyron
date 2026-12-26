@@ -251,20 +251,47 @@ class ChatRepository:
             self._db.connection.commit()
         return conversation_id
 
-    def list_conversations(self, limit: int = 100) -> list[dict[str, Any]]:
+    def list_conversations(
+        self, limit: int = 100, include_archived: bool = True
+    ) -> list[dict[str, Any]]:
         with self._db.lock:
             rows = self._db.connection.execute(
                 "SELECT c.id, c.title, c.created_at, c.updated_at,"
-                " COUNT(m.id) AS message_count"
+                " c.archived, COUNT(m.id) AS message_count,"
+                " (SELECT text FROM chat_messages"
+                "   WHERE conversation_id=c.id ORDER BY id DESC"
+                "   LIMIT 1) AS preview"
                 " FROM conversations c"
                 " LEFT JOIN chat_messages m"
                 "   ON m.conversation_id = c.id"
                 " GROUP BY c.id"
                 " HAVING message_count > 0"
-                " ORDER BY c.updated_at DESC LIMIT ?",
+                + ("" if include_archived else " AND c.archived=0")
+                + " ORDER BY c.updated_at DESC LIMIT ?",
                 (limit,),
             ).fetchall()
         return [dict(row) for row in rows]
+
+    def rename_conversation(self, conversation_id: str, title: str) -> None:
+        title = " ".join((title or "").split())[:80]
+        if not title:
+            return
+        with self._db.lock:
+            self._db.connection.execute(
+                "UPDATE conversations SET title=?, updated_at=?"
+                " WHERE id=?",
+                (title, self._now(), conversation_id),
+            )
+            self._db.connection.commit()
+
+    def set_archived(self, conversation_id: str, archived: bool) -> None:
+        with self._db.lock:
+            self._db.connection.execute(
+                "UPDATE conversations SET archived=?, updated_at=?"
+                " WHERE id=?",
+                (1 if archived else 0, self._now(), conversation_id),
+            )
+            self._db.connection.commit()
 
     def list_messages(
         self, conversation_id: str

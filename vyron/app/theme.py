@@ -1,11 +1,10 @@
-"""UI theme tokens: every colour, spacing, and radius value lives here.
+"""UI design tokens (Alpha 0.15, per VYRON UI design specification).
 
-Alpha 0.10 polish: calm dark slate, one teal accent, semantic colours
-only where they carry meaning (warning / danger / success). No
-decorative gradients, no rainbow. Widgets read from ``THEME`` (or the
-object-name rules below) and never hard-code colours or spacing, so
-proportions stay consistent across the dashboard, the panels, and the
-floating assistant.
+Light theme is the default: lavender-tinted surfaces, blue-violet
+accents, gradients reserved for the orb and selected accents. A dark
+variant with the same tokens powers the theme toggle. Widgets use
+object-name rules from ``Theme.stylesheet()`` and never hard-code
+colours, so both themes stay consistent.
 """
 
 from __future__ import annotations
@@ -17,55 +16,47 @@ from vyron.core.models import SessionState
 
 @dataclass(frozen=True)
 class Theme:
-    # Surfaces and text (dark slate, gently layered)
-    background: str = "#060b16"
-    surface: str = "#0e1729"
-    surface_muted: str = "#14213c"
-    surface_hover: str = "#1b2c4e"
-    text: str = "#e8eef7"
-    text_muted: str = "#96a6bf"
-    border: str = "#22365e"
+    name: str = "light"
+    # Specification tokens
+    background: str = "#F7F7FF"
+    surface: str = "#FFFFFF"
+    surface_muted: str = "#F0EFFF"
+    surface_hover: str = "#E9E4FF"
+    text: str = "#171333"
+    text_muted: str = "#777493"
+    border: str = "#E5E1F5"
+    accent: str = "#7138F5"        # violet
+    accent_blue: str = "#438BFF"   # blue
+    accent_soft: str = "#DCD2FF"   # soft violet
+    accent_deep: str = "#7138F5"
+    accent_deep_hover: str = "#5E28D8"
+    on_accent: str = "#FFFFFF"
+    warning: str = "#B45309"
+    danger: str = "#DC2626"
+    success: str = "#16A34A"
 
-    # One accent; semantic colours only for meaning
-    accent: str = "#2dd4bf"
-    accent_deep: str = "#0f766e"
-    accent_deep_hover: str = "#12836f"
-    accent_soft: str = "#103b38"
-    on_accent: str = "#eafffa"
-    warning: str = "#f0b429"
-    danger: str = "#f87171"
-    success: str = "#34d399"
-
-    # Orb state colours: standby is quiet slate, every active state is
-    # the one accent (the state is also shown as text); only STOPPED
-    # uses a semantic colour.
     orb_colours: dict[SessionState, str] = field(
         default_factory=lambda: {
-            SessionState.STANDBY: "#57b3a6",
-            SessionState.WAITING_FOR_WAKE_WORD: "#2dd4bf",
-            SessionState.LISTENING: "#2dd4bf",
-            SessionState.THINKING: "#7dd3fc",  # transcribing/thinking: distinct from listening teal
-            SessionState.EXECUTING: "#2dd4bf",
-            SessionState.REPORTING: "#2dd4bf",
-            SessionState.STOPPED: "#f0b429",
+            SessionState.STANDBY: "#7C5CFC",
+            SessionState.WAITING_FOR_WAKE_WORD: "#438BFF",
+            SessionState.LISTENING: "#438BFF",
+            SessionState.THINKING: "#7138F5",
+            SessionState.EXECUTING: "#5B6CFF",
+            SessionState.REPORTING: "#8B5CF6",
+            SessionState.STOPPED: "#B45309",
         }
     )
-    # Orb outcome colours after a task finishes: the orb and state
-    # label keep showing Done / Error / Stopped until the next task.
     orb_outcome_colours: dict[str, str] = field(
         default_factory=lambda: {
-            "done": "#34d399",
-            "error": "#f87171",
-            "stopped": "#f0b429",
+            "done": "#16A34A",
+            "error": "#DC2626",
+            "stopped": "#B45309",
         }
     )
-    orb_core: str = "#16223c"
-    # Alpha 0.14 orb shading: near-black far side of the sphere and
-    # the white of its specular highlight / nucleus.
-    orb_core_deep: str = "#050b18"
-    orb_highlight: str = "#eafffa"
+    orb_core: str = "#DCD2FF"
+    orb_core_deep: str = "#2A1B6B"
+    orb_highlight: str = "#FFFFFF"
 
-    # Spacing and shape (pixels) - one scale used everywhere
     spacing_xs: int = 4
     spacing_sm: int = 8
     spacing_md: int = 12
@@ -79,8 +70,6 @@ class Theme:
     button_height: int = 36
     button_height_small: int = 32
     button_min_width: int = 112
-
-    # Type scale (points)
     font_title_pt: int = 20
     font_headline_pt: int = 17
     font_body_pt: int = 11
@@ -88,362 +77,334 @@ class Theme:
     font_section_pt: int = 9
 
     def stylesheet(self) -> str:
-        """Application stylesheet built purely from tokens."""
+        t = self
         return f"""
         QMainWindow, QWidget {{
-            background: {self.background};
-            color: {self.text};
+            background: {t.background}; color: {t.text};
             font-family: "Segoe UI", "Noto Sans", sans-serif;
-            font-size: {self.font_body_pt}pt;
+            font-size: {t.font_body_pt}pt;
         }}
-        QLabel {{ background: transparent; color: {self.text}; }}
-        #appTitle {{
-            font-size: 15pt;
-            font-weight: bold;
-            letter-spacing: 2px;
+        QLabel {{ background: transparent; color: {t.text}; }}
+        #appTitle {{ font-size: 17pt; font-weight: bold; letter-spacing: 1px; }}
+        #appSubtitle {{ color: {t.text_muted}; font-size: {t.font_small_pt}pt; }}
+        #versionLabel, #settingsHint, #settingsValue, #monitorMeta,
+        #processHint, #micLevelLabel, #subtitleLabel, #confirmationHint {{
+            color: {t.text_muted}; font-size: {t.font_small_pt}pt;
         }}
-        #versionLabel {{ color: {self.text_muted}; font-size: {self.font_small_pt}pt; }}
-        #stateLabel {{
-            color: {self.accent};
-            background: {self.surface};
-            border: 1px solid {self.border};
-            border-radius: 14px;
-            padding: {self.spacing_xs}px {self.spacing_md}px;
-            font-size: {self.font_small_pt}pt;
-            font-weight: bold;
-        }}
+        #pageTitle {{ font-size: 20pt; font-weight: bold; }}
+        #pageSubtitle {{ color: {t.text_muted}; font-size: {t.font_body_pt}pt; }}
+        #panelHeading {{ font-size: 15pt; font-weight: bold; }}
         #sectionTitle {{
-            color: {self.text_muted};
-            font-size: {self.font_section_pt}pt;
-            font-weight: bold;
-            letter-spacing: 1px;
+            color: {t.text_muted}; font-size: {t.font_section_pt}pt;
+            font-weight: bold; letter-spacing: 1px;
         }}
+        #stateLabel {{
+            color: {t.accent}; background: {t.surface_muted};
+            border: 1px solid {t.border}; border-radius: 14px;
+            padding: {t.spacing_xs}px {t.spacing_md}px;
+            font-size: {t.font_small_pt}pt; font-weight: bold;
+        }}
+        #readyLabel {{ color: {t.success}; font-weight: bold; }}
+        #modelPlaceholder {{ color: {t.text_muted}; font-size: {t.font_small_pt}pt; }}
 
-        QLineEdit {{
-            background: {self.surface};
-            color: {self.text};
-            border: 1px solid {self.border};
-            border-radius: {self.radius_sm}px;
-            padding: {self.spacing_sm}px {self.spacing_md}px;
-            font-size: {self.font_body_pt}pt;
-            selection-background-color: {self.accent_deep};
-        }}
-        QLineEdit:focus {{ border: 1px solid {self.accent}; }}
-        QListWidget, QPlainTextEdit {{
-            background: {self.surface};
-            color: {self.text};
-            border: 1px solid {self.border};
-            border-radius: {self.radius_sm}px;
-            padding: {self.spacing_xs}px {self.spacing_sm}px;
-            font-size: {self.font_body_pt}pt;
-        }}
-        QListWidget::item {{ padding: 3px {self.spacing_xs}px; }}
-        QListWidget::item:selected {{ background: transparent; color: {self.text}; }}
-        QScrollBar:vertical {{
-            background: transparent; width: 10px; margin: 2px;
-        }}
-        QScrollBar::handle:vertical {{
-            background: {self.border}; border-radius: 5px; min-height: 28px;
-        }}
-        QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
-            height: 0; background: transparent;
-        }}
-
-        /* Buttons: secondary by default, primary/danger by object name */
-        QPushButton {{
-            background: {self.surface_muted};
-            color: {self.text};
-            border: 1px solid {self.border};
-            border-radius: {self.radius_sm}px;
-            padding: {self.spacing_xs}px {self.spacing_md}px;
-            font-size: {self.font_body_pt}pt;
-        }}
-        QPushButton:hover {{ background: {self.surface_hover}; border-color: {self.accent_deep}; }}
-        QPushButton:pressed {{ background: {self.surface}; }}
-        QPushButton:focus {{ border: 1px solid {self.accent}; outline: none; }}
-        QPushButton:disabled {{
-            background: {self.surface};
-            color: {self.text_muted};
-            border-color: {self.border};
-        }}
-        #sendButton, #confirmButton {{
-            background: {self.accent_deep};
-            color: {self.on_accent};
-            border: 1px solid {self.accent_deep};
-            font-weight: bold;
-        }}
-        #sendButton:hover, #confirmButton:hover {{
-            background: {self.accent_deep_hover};
-            border-color: {self.accent};
-        }}
-        #sendButton:pressed, #confirmButton:pressed {{ background: {self.accent_soft}; }}
-        #sendButton:disabled, #confirmButton:disabled {{
-            background: {self.surface};
-            color: {self.text_muted};
-            border-color: {self.border};
-        }}
-        #micButton {{ border: 1px solid {self.accent_deep}; font-weight: bold; }}
-        #micButton:hover {{ border-color: {self.accent}; }}
-        #micButton[listening="true"] {{
-            background: {self.accent_soft};
-            border: 1px solid {self.accent};
-            color: {self.accent};
-        }}
-        #stopButton {{
-            border: 1px solid {self.warning};
-            color: {self.warning};
-            font-weight: bold;
-        }}
-        #stopButton:hover {{ background: {self.surface_hover}; border-color: {self.warning}; }}
-        #abortButton, #cancelButton {{
-            border: 1px solid {self.danger};
-            color: {self.danger};
-            font-weight: bold;
-        }}
-        #abortButton:hover, #cancelButton:hover {{
-            background: {self.surface_hover}; border-color: {self.danger};
-        }}
-        #stopButton:disabled, #abortButton:disabled, #cancelButton:disabled {{
-            background: {self.surface};
-            border-color: {self.border};
-            color: {self.text_muted};
-        }}
-        #collapseToggle {{
-            background: transparent;
-            border: none;
-            color: {self.text_muted};
-            padding: {self.spacing_xs}px;
-            font-size: {self.font_small_pt}pt;
-            text-align: left;
-        }}
-        #collapseToggle:hover {{ background: transparent; color: {self.text}; }}
-        #collapseToggle:focus {{ border: none; color: {self.accent}; }}
-
-        /* Panels: Response is primary, Monitor secondary, Confirmation
-           stands out with the warning border only while visible. */
-        #responsePanel, #monitorPanel {{
-            background: {self.surface};
-            border: 1px solid {self.border};
-            border-radius: {self.radius_md}px;
-        }}
-        #responsePanel QLabel, #monitorPanel QLabel,
-        #confirmationPanel QLabel {{ background: transparent; }}
-        #monitorBody {{ background: transparent; }}
-        #responseHeadline {{
-            font-size: {self.font_headline_pt}pt;
-            font-weight: bold;
-        }}
-        #responseBody {{
-            background: transparent;
-            border: none;
-            padding: 0;
-            font-size: {self.font_body_pt}pt;
-        }}
-        #confirmationPanel {{
-            background: {self.surface_muted};
-            border: 1px solid {self.warning};
-            border-radius: {self.radius_md}px;
-        }}
-        #confirmationSummary {{
-            font-size: {self.font_headline_pt}pt;
-            font-weight: bold;
-        }}
-        #confirmationHint {{ color: {self.text_muted}; font-size: {self.font_small_pt}pt; }}
-        #monitorRequest {{ font-size: {self.font_body_pt}pt; font-weight: bold; }}
-        #monitorMeta {{ color: {self.text_muted}; font-size: {self.font_small_pt}pt; }}
-        #monitorResult {{ font-weight: bold; }}
-        #monitorSteps {{
-            background: transparent;
-            border: none;
-            padding: 0;
-            font-size: {self.font_small_pt}pt;
-        }}
-        #activityLog {{ color: {self.text_muted}; font-size: {self.font_small_pt}pt; }}
-
-        #heroPanel {{
-            background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
-                stop:0 #0d1b33, stop:0.55 #0a1426, stop:1 #071120);
-            border: 1px solid {self.border};
+        /* Fixed left sidebar */
+        #sidebar {{
+            background: {t.surface}; border: 1px solid {t.border};
             border-radius: 20px;
         }}
-        #heroPanel QLabel {{ background: transparent; }}
-        #heroState {{
-            font-size: 14pt; font-weight: bold; color: {self.text};
-            letter-spacing: 1px;
-        }}
-        #heroHint {{ color: {self.text_muted}; font-size: {self.font_small_pt}pt; }}
-        #voiceStatus {{ font-size: {self.font_small_pt}pt; color: {self.accent}; }}
-        #micLevelLabel {{ font-size: {self.font_small_pt}pt; color: {self.text_muted}; }}
-        #micLevelBar {{
-            background: {self.surface}; border: 1px solid {self.border};
-            border-radius: 5px;
-        }}
-        #micLevelBar::chunk {{ background: {self.accent}; border-radius: 4px; }}
-        #voiceStatus[ready="false"] {{ color: {self.warning}; }}
-        #subtitleLabel {{ color: {self.text_muted}; font-size: {self.font_small_pt}pt; }}
-        #commandInput {{
-            border-radius: 24px; padding: {self.spacing_sm}px 18px;
-            background: {self.surface_muted}; font-size: 12pt;
-        }}
-        #micButton {{
-            background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
-                stop:0 {self.accent_deep}, stop:1 #0d9488);
-            color: {self.on_accent}; border: 1px solid {self.accent};
-            border-radius: 24px; font-size: 13pt; font-weight: bold;
-            padding: 10px 18px;
-        }}
-        #micButton:hover {{ border-color: #5eead4; background: #12836f; }}
-        #micButton[listening="true"] {{
-            background: {self.accent_soft}; color: {self.accent};
-            border: 2px solid {self.accent};
-        }}
-        #wakeButton {{
-            border-radius: 20px; padding: 8px 16px; font-weight: bold;
-        }}
-        #wakeButton[listening="true"] {{
-            background: {self.accent_soft}; color: {self.accent};
-            border: 2px solid {self.accent};
-        }}
-        #chipButton {{
-            background: transparent; border: 1px solid {self.border};
-            border-radius: 14px; color: {self.text_muted};
-            padding: 4px 12px; font-size: {self.font_small_pt}pt;
-        }}
-        #chipButton:hover {{ color: {self.accent}; border-color: {self.accent_deep}; }}
-        #sendButton {{ border-radius: 24px; padding: 10px 20px; }}
-        #responsePanel, #monitorPanel {{ border-radius: 18px; }}
-        #monitorSteps::item {{ padding: 5px 6px; }}
-
-        /* Alpha 0.14: rail, chat, composer, process, settings */
-        #navRail {{
-            background: {self.surface};
-            border: 1px solid {self.border};
-            border-radius: 20px;
-        }}
-        #railLogo {{
-            color: {self.accent}; font-size: 26pt; font-weight: bold;
-            background: transparent;
-        }}
-        #railVersion {{ color: {self.text_muted}; font-size: 8pt; }}
+        #sidebar QLabel {{ background: transparent; }}
         #navButton, #navButtonActive {{
             background: transparent; border: 1px solid transparent;
-            border-radius: 14px; color: {self.text_muted};
-            font-size: 9pt; padding: 6px 2px;
+            border-left: 3px solid transparent; border-radius: 12px;
+            color: {t.text}; font-size: 11pt; padding: 10px 14px;
+            text-align: left;
         }}
-        #navButton:hover {{ color: {self.text}; background: {self.surface_muted}; }}
+        #navButton:hover {{ background: {t.surface_muted}; }}
         #navButtonActive {{
-            color: {self.accent}; background: {self.accent_soft};
-            border: 1px solid {self.accent_deep}; font-weight: bold;
+            background: {t.surface_muted}; color: {t.accent};
+            border-left: 3px solid {t.accent}; font-weight: bold;
         }}
-        #panelHeading {{ font-size: 15pt; font-weight: bold; }}
-        #processHint {{ color: {self.text_muted}; font-size: {self.font_small_pt}pt; }}
-        #chatPanel, #processPanel {{
-            background: {self.surface};
-            border: 1px solid {self.border};
-            border-radius: 20px;
+        #profileButton {{
+            background: {t.surface_muted}; border: 1px solid {t.border};
+            border-radius: 14px; padding: 10px 12px; text-align: left;
         }}
-        #chatScroll, #chatHistory {{ background: transparent; border: none; }}
+        #profileButton:hover {{ background: {t.surface_hover}; }}
+
+        /* Top bar: Think / Plan / Execute truthful state pills */
+        #modePill, #modePillActive {{
+            color: {t.text_muted}; background: transparent;
+            border: 1px solid {t.border}; border-radius: 14px;
+            padding: 5px 8px; font-size: {t.font_small_pt}pt;
+        }}
+        #modePillActive {{
+            color: {t.on_accent}; font-weight: bold; border: none;
+            background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+                stop:0 {t.accent_blue}, stop:1 {t.accent});
+        }}
+        #headerButton {{
+            background: {t.surface}; border: 1px solid {t.border};
+            border-radius: 12px; color: {t.text};
+            font-size: 11pt; padding: 6px 12px;
+        }}
+        #headerButton:hover {{ background: {t.surface_muted}; }}
+        #headerButton:disabled {{ color: {t.text_muted}; }}
+
+        /* Welcome */
+        #greetingLabel {{ font-size: 26pt; font-weight: bold; }}
+        #welcomePrompt {{ font-size: 15pt; color: {t.text_muted}; }}
+        #quickAction {{
+            background: {t.surface}; border: 1px solid {t.border};
+            border-radius: 16px; padding: 14px 18px; font-size: 11pt;
+        }}
+        #quickAction:hover {{
+            background: {t.surface_muted}; border-color: {t.accent};
+            color: {t.accent};
+        }}
+
+        /* Chat */
+        #chatPanel, #chatScroll, #chatHistory {{
+            background: transparent; border: none;
+        }}
         #userBubble {{
-            background: {self.accent_deep};
-            border: 1px solid {self.accent_deep};
-            border-radius: 16px;
+            background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+                stop:0 {t.accent_blue}, stop:1 {t.accent});
+            border-radius: 18px;
         }}
-        #userBubble QLabel {{ color: {self.on_accent}; background: transparent; }}
+        #userBubble QLabel {{ color: {t.on_accent}; background: transparent; }}
         #vyronBubble {{
-            background: {self.surface_muted};
-            border: 1px solid {self.border};
-            border-radius: 16px;
+            background: {t.surface}; border: 1px solid {t.border};
+            border-radius: 18px;
         }}
         #vyronBubble QLabel {{ background: transparent; }}
         #bubbleSender {{
             font-size: 8pt; font-weight: bold; letter-spacing: 1px;
-            color: {self.accent};
+            color: {t.accent};
         }}
-        #userBubble #bubbleSender {{ color: #99f6e4; }}
-        #bubbleText {{ font-size: {self.font_body_pt}pt; }}
-        #composer {{ background: transparent; border: none; }}
+        #userBubble #bubbleSender {{ color: {t.accent_soft}; }}
+        #bubbleText {{ font-size: {t.font_body_pt}pt; }}
+        #bubbleAction {{
+            background: transparent; border: none; color: {t.text_muted};
+            font-size: 9pt; padding: 2px 6px;
+        }}
+        #bubbleAction:hover {{ color: {t.accent}; }}
+        #userBubble #bubbleAction {{ color: {t.accent_soft}; }}
+
+        /* Composer */
+        #composer {{
+            background: {t.surface}; border: 1px solid {t.border};
+            border-radius: 24px;
+        }}
+        #commandInput {{
+            background: transparent; border: none; color: {t.text};
+            padding: {t.spacing_sm}px 8px; font-size: 12pt;
+            selection-background-color: {t.accent_soft};
+        }}
         #attachButton {{
+            background: {t.surface_muted}; border: 1px solid {t.border};
             border-radius: 22px; font-size: 18pt; font-weight: bold;
-            padding: 0;
+            color: {t.accent}; padding: 0;
         }}
+        #attachButton:hover {{ background: {t.surface_hover}; }}
         #attachmentChip {{
-            background: {self.accent_soft};
-            border: 1px solid {self.accent_deep};
+            background: {t.surface_muted}; border: 1px solid {t.accent_soft};
             border-radius: 14px;
         }}
-        #attachmentChip QLabel {{ background: transparent; color: {self.text}; }}
+        #attachmentChip QLabel {{ background: transparent; }}
         #attachmentRemove {{
-            background: transparent; border: none; color: {self.text_muted};
+            background: transparent; border: none; color: {t.text_muted};
             padding: 0; font-size: 10pt;
         }}
-        #attachmentRemove:hover {{ color: {self.danger}; background: transparent; }}
-        #settingsDialog {{ background: {self.background}; }}
-        #settingsTitle {{ font-size: 17pt; font-weight: bold; }}
-        #settingsHint {{ color: {self.text_muted}; font-size: {self.font_small_pt}pt; }}
-        #settingsValue {{ color: {self.text_muted}; font-size: {self.font_small_pt}pt; }}
-        QComboBox {{
-            background: {self.surface_muted}; color: {self.text};
-            border: 1px solid {self.border}; border-radius: 10px;
-            padding: 7px 10px;
+        #attachmentRemove:hover {{ color: {t.danger}; }}
+
+        /* Buttons */
+        QPushButton {{
+            background: {t.surface}; color: {t.text};
+            border: 1px solid {t.border}; border-radius: {t.radius_sm}px;
+            padding: {t.spacing_xs}px {t.spacing_md}px;
+            font-size: {t.font_body_pt}pt;
         }}
-        QComboBox QAbstractItemView {{
-            background: {self.surface}; color: {self.text};
-            selection-background-color: {self.accent_deep};
+        QPushButton:hover {{ background: {t.surface_muted}; border-color: {t.accent_soft}; }}
+        QPushButton:focus {{ border: 1px solid {t.accent}; outline: none; }}
+        QPushButton:disabled {{
+            background: {t.surface_muted}; color: {t.text_muted};
+            border-color: {t.border};
         }}
-        QCheckBox {{ color: {self.text}; spacing: 8px; }}
-        QCheckBox::indicator {{
-            width: 18px; height: 18px; border-radius: 5px;
-            border: 1px solid {self.border}; background: {self.surface};
+        #sendButton, #confirmButton, #newChatButton {{
+            color: {t.on_accent}; border: none; font-weight: bold;
+            border-radius: 22px; padding: 10px 20px;
+            background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+                stop:0 {t.accent_blue}, stop:1 {t.accent});
         }}
-        QCheckBox::indicator:checked {{
-            background: {self.accent_deep}; border-color: {self.accent};
+        #sendButton:hover, #confirmButton:hover, #newChatButton:hover {{
+            background: {t.accent_deep_hover};
+        }}
+        #sendButton:disabled, #confirmButton:disabled {{
+            background: {t.surface_muted}; color: {t.text_muted};
+        }}
+        #micButton {{
+            background: {t.surface_muted}; color: {t.accent};
+            border: 1px solid {t.accent_soft}; border-radius: 22px;
+            font-weight: bold; padding: 10px 16px;
+        }}
+        #micButton:hover {{ background: {t.surface_hover}; }}
+        #micButton[listening="true"] {{
+            background: {t.accent}; color: {t.on_accent};
+            border: 1px solid {t.accent};
+        }}
+        #wakeButton {{ border-radius: 18px; padding: 7px 14px; font-weight: bold; }}
+        #wakeButton[listening="true"] {{
+            background: {t.surface_muted}; color: {t.accent};
+            border: 1px solid {t.accent};
+        }}
+        #stopButton {{
+            border: 1px solid {t.warning}; color: {t.warning};
+            font-weight: bold; background: {t.surface};
+        }}
+        #abortButton, #cancelButton {{
+            border: 1px solid {t.danger}; color: {t.danger};
+            font-weight: bold; background: {t.surface};
+        }}
+        #stopButton:disabled, #abortButton:disabled, #cancelButton:disabled {{
+            background: {t.surface_muted}; border-color: {t.border};
+            color: {t.text_muted};
+        }}
+        #collapseToggle, #sidebarActionButton {{
+            background: transparent; border: 1px solid {t.border};
+            border-radius: 10px; color: {t.text_muted};
+            padding: 5px 10px; font-size: {t.font_small_pt}pt;
+        }}
+        #collapseToggle:hover, #sidebarActionButton:hover {{ color: {t.accent}; }}
+        #filterButton, #filterButtonActive {{
+            border-radius: 16px; padding: 6px 16px;
+            font-size: {t.font_small_pt}pt;
+        }}
+        #filterButtonActive {{
+            background: {t.accent}; color: {t.on_accent};
+            border: 1px solid {t.accent}; font-weight: bold;
         }}
 
-        /* Alpha 0.14.1: header, sliding history sidebar, clean chat */
-        #headerButton {{
-            background: transparent; border: 1px solid transparent;
-            border-radius: 12px; color: {self.text_muted};
-            font-size: 11pt; padding: 6px 12px;
+        /* Inputs and lists */
+        QLineEdit {{
+            background: {t.surface}; color: {t.text};
+            border: 1px solid {t.border}; border-radius: {t.radius_sm}px;
+            padding: {t.spacing_sm}px {t.spacing_md}px;
+            font-size: {t.font_body_pt}pt;
+            selection-background-color: {t.accent_soft};
         }}
-        #headerButton:hover {{
-            color: {self.text}; background: {self.surface_muted};
-            border-color: {self.border};
+        QLineEdit:focus {{ border: 1px solid {t.accent}; }}
+        QListWidget, QPlainTextEdit {{
+            background: {t.surface}; color: {t.text};
+            border: 1px solid {t.border}; border-radius: {t.radius_md}px;
+            padding: {t.spacing_xs}px {t.spacing_sm}px;
+            font-size: {t.font_body_pt}pt;
         }}
-        #historySidebar {{
-            background: {self.surface};
-            border: 1px solid {self.border};
-            border-radius: 18px;
-        }}
-        #historySidebar QLabel {{ background: transparent; }}
-        #newChatButton {{
-            background: {self.accent_soft};
-            border: 1px solid {self.accent_deep};
-            border-radius: 14px; color: {self.text}; font-weight: bold;
-        }}
-        #newChatButton:hover {{ border-color: {self.accent}; }}
-        #conversationList {{
-            background: transparent; border: none; padding: 2px;
-        }}
-        #conversationList::item {{
-            padding: 9px 10px; border-radius: 10px;
-            color: {self.text_muted};
-        }}
-        #conversationList::item:hover {{
-            background: {self.surface_muted}; color: {self.text};
-        }}
-        #conversationList::item:selected {{
-            background: {self.accent_soft}; color: {self.text};
-        }}
-        #sidebarActionButton {{
-            background: transparent; border: 1px solid {self.border};
-            border-radius: 10px; color: {self.text_muted};
-            font-size: {self.font_small_pt}pt; padding: 6px 8px;
-        }}
-        #sidebarActionButton:hover {{ color: {self.text}; }}
-        #chatPanel {{
+        QListWidget::item {{ padding: 6px {t.spacing_sm}px; border-radius: 10px; }}
+        QListWidget::item:hover {{ background: {t.surface_muted}; }}
+        QListWidget::item:selected {{ background: {t.surface_muted}; color: {t.text}; }}
+        #conversationList, #taskList, #historyList {{
             background: transparent; border: none;
         }}
-                """
+        QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px; }}
+        QScrollBar::handle:vertical {{
+            background: {t.accent_soft}; border-radius: 5px; min-height: 28px;
+        }}
+        QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
+            height: 0; background: transparent;
+        }}
+        QComboBox {{
+            background: {t.surface}; color: {t.text};
+            border: 1px solid {t.border}; border-radius: 12px;
+            padding: 7px 10px;
+        }}
+        QComboBox:disabled {{ color: {t.text_muted}; background: {t.surface_muted}; }}
+        QComboBox QAbstractItemView {{
+            background: {t.surface}; color: {t.text};
+            selection-background-color: {t.surface_muted};
+        }}
+        QCheckBox {{ color: {t.text}; spacing: 8px; }}
+        QCheckBox::indicator {{
+            width: 18px; height: 18px; border-radius: 5px;
+            border: 1px solid {t.border}; background: {t.surface};
+        }}
+        QCheckBox::indicator:checked {{
+            background: {t.accent}; border-color: {t.accent};
+        }}
+
+        /* Cards and panels */
+        #card, #responsePanel, #monitorPanel, #processPanel, #settingsPage {{
+            background: {t.surface}; border: 1px solid {t.border};
+            border-radius: 20px;
+        }}
+        #responsePanel QLabel, #monitorPanel QLabel,
+        #confirmationPanel QLabel, #card QLabel {{ background: transparent; }}
+        #monitorBody {{ background: transparent; }}
+        #responseHeadline, #confirmationSummary {{
+            font-size: {t.font_headline_pt}pt; font-weight: bold;
+        }}
+        #responseBody {{
+            background: transparent; border: none; padding: 0;
+        }}
+        #confirmationPanel {{
+            background: {t.surface_muted};
+            border: 1px solid {t.warning}; border-radius: {t.radius_md}px;
+        }}
+        #monitorRequest {{ font-size: 13pt; font-weight: bold; }}
+        #monitorResult {{ font-weight: bold; }}
+        #verificationLabel {{
+            background: {t.surface_muted}; border: 1px solid {t.border};
+            border-radius: 12px; padding: 8px 12px; font-weight: bold;
+        }}
+        #monitorSteps {{ background: transparent; border: none; padding: 0; }}
+        #monitorSteps::item {{ padding: 7px 8px; }}
+        #activityLog {{ color: {t.text_muted}; font-size: {t.font_small_pt}pt; }}
+        #taskCard, #historyCard {{
+            background: {t.surface}; border: 1px solid {t.border};
+            border-radius: 16px;
+        }}
+        #taskCard:hover, #historyCard:hover {{ border-color: {t.accent_soft}; }}
+        #taskTitle, #historyTitle {{ font-weight: bold; font-size: 11pt; }}
+        #taskMeta, #historyMeta {{
+            color: {t.text_muted}; font-size: {t.font_small_pt}pt;
+        }}
+        #statusBadge {{
+            background: {t.surface_muted}; color: {t.accent};
+            border-radius: 10px; padding: 2px 10px;
+            font-size: {t.font_small_pt}pt; font-weight: bold;
+        }}
+        #emptyLabel {{ color: {t.text_muted}; font-size: 12pt; }}
+        #voiceStatus {{ font-size: {t.font_small_pt}pt; color: {t.success}; }}
+        #voiceStatus[ready="false"] {{ color: {t.warning}; }}
+        #micLevelBar {{
+            background: {t.surface_muted}; border: 1px solid {t.border};
+            border-radius: 5px;
+        }}
+        #micLevelBar::chunk {{ background: {t.accent_blue}; border-radius: 4px; }}
+        #settingsTitle {{ font-size: 20pt; font-weight: bold; }}
+        #heroPanel, #historySidebar {{
+            background: {t.surface}; border: 1px solid {t.border};
+            border-radius: 20px;
+        }}
+        #chipButton {{
+            background: {t.surface}; border: 1px solid {t.border};
+            border-radius: 14px; color: {t.text_muted}; padding: 4px 12px;
+        }}
+        """
 
 
-THEME = Theme()
+LIGHT_THEME = Theme()
+DARK_THEME = Theme(
+    name="dark",
+    background="#12102A",
+    surface="#1B1838",
+    surface_muted="#262152",
+    surface_hover="#322B66",
+    text="#F1EFFF",
+    text_muted="#A9A3D6",
+    border="#37306B",
+    accent_soft="#4A3FA3",
+    warning="#FBBF24",
+    danger="#F87171",
+    success="#34D399",
+)
+THEME = LIGHT_THEME
+THEMES = {"light": LIGHT_THEME, "dark": DARK_THEME}

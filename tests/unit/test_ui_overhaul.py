@@ -91,16 +91,20 @@ class UiOverhaulTests(UiSmokeTests):
         index = dialog.tts_combo.findData("sapi")
         dialog.tts_combo.setCurrentIndex(index)
         self.assertEqual(self.window.voice_controller.tts_engine, "sapi")
-        dialog.close()
+        self.window.show_page("chat")
 
     def test_process_panel_toggle_and_rail(self):
-        # Alpha 0.14.1: hidden by default, only on user toggle.
+        # Alpha 0.15: Execution Monitor is a dedicated view opened
+        # explicitly; Chat is the default page.
+        self.assertEqual(self.window.current_page, "chat")
         self.assertFalse(self.window.process_panel.isVisible())
         self.window.nav_process_button.click()
         self.app.processEvents()
+        self.assertEqual(self.window.current_page, "monitor")
         self.assertTrue(self.window.process_panel.isVisible())
-        self.window.nav_process_button.click()
+        self.window.nav_chat_button.click()
         self.app.processEvents()
+        self.assertEqual(self.window.current_page, "chat")
         self.assertFalse(self.window.process_panel.isVisible())
         self.assertTrue(self.window.nav_settings_button.isVisible())
         self.assertTrue(self.window.nav_chat_button.isVisible())

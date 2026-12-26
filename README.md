@@ -9,7 +9,25 @@ The core loop is: **understand → plan → permission check → execute →
 verify → report**. VYRON is an agent that does work, not a chatbot that
 only describes work.
 
-## Current status: Alpha 0.14.1 (proper chat-first layout)
+## Current status: Alpha 0.15.0 (UI design specification)
+
+Alpha 0.15.0 implements the VYRON UI design specification: a light
+lavender theme (dark theme available from the top bar / Settings), a
+fixed left sidebar with the orb logo, Chat / Tasks / History /
+Settings navigation, Ready-to-assist status, a clearly labelled
+VYRON-1.0 model placeholder, and profile. Chat opens on a welcome
+screen with the prominent glass orb, a time-of-day greeting, and
+four quick actions that prefill real prompts; the top bar shows
+Think / Plan / Execute only while that stage is actually running.
+Tasks and History are dedicated pages (filters, search, rename,
+archive, delete with confirmation), the Execution Monitor is its
+own view opened explicitly with a real step timeline, distinct
+Stop/Abort, and verification reported separately, and Settings is a
+page whose implemented choices persist across restarts. Voice, wake
+word, file attach, confirmation, chat history, and taskbar-safe
+window sizing are unchanged.
+
+## Alpha 0.14.1 (proper chat-first layout)
 
 Alpha 0.14.1 fixes the window layout from real laptop use: the
 window now fits the available screen area, so the Windows taskbar

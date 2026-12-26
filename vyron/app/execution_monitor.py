@@ -55,10 +55,15 @@ class ExecutionMonitor(QFrame):
         self._steps = QListWidget()
         self._steps.setObjectName("monitorSteps")
         self._steps.setSelectionMode(QListWidget.SelectionMode.NoSelection)
-        self._steps.setMaximumHeight(88)
+        self._steps.setMinimumHeight(160)
         self._result = QLabel("")
         self._result.setObjectName("monitorResult")
         self._result.setWordWrap(True)
+        # Verification is reported separately from execution.
+        self.verification_label = QLabel("Verification: not run yet")
+        self.verification_label.setObjectName("verificationLabel")
+        self.verification_label.setWordWrap(True)
+        self._historical = False
 
         self.stop_button = QPushButton("Stop")
         self.stop_button.setFixedHeight(THEME.button_height_small)
@@ -106,7 +111,8 @@ class ExecutionMonitor(QFrame):
         body_layout.setSpacing(THEME.spacing_sm)
         body_layout.addWidget(self._header)
         body_layout.addWidget(self._meta)
-        body_layout.addWidget(self._steps)
+        body_layout.addWidget(self._steps, stretch=1)
+        body_layout.addWidget(self.verification_label)
         body_layout.addWidget(self._result)
 
         layout = QVBoxLayout(self)
@@ -138,7 +144,55 @@ class ExecutionMonitor(QFrame):
 
     def show_task(self, task: Task) -> None:
         self._task = task
+        self._historical = False
         self.refresh()
+
+    def show_task_record(self, record: dict) -> None:
+        """Render a stored task (Tasks page detail) truthfully."""
+        self._task = None
+        self._historical = True
+        self._timer.stop()
+        self._header.setText(
+            f"\u201c{record.get('original_request', '')}\u201d"
+        )
+        status = str(record.get("status", "")).replace("_", " ")
+        self._meta.setText(
+            f"Status: {status}  \u2022  Created: "
+            f"{str(record.get('created_at', ''))[:19].replace('T', ' ')}"
+            f"  \u2022  Updated: "
+            f"{str(record.get('updated_at', ''))[:19].replace('T', ' ')}"
+        )
+        self._meta.setVisible(True)
+        self._steps.clear()
+        icons = {"completed": "\u2713", "running": "\u25b6",
+                 "failed": "\u2715", "skipped": "\u2013",
+                 "pending": "\u25cb"}
+        for index, step in enumerate(record.get("plan_steps", []), 1):
+            state = str(step.get("status", "pending"))
+            line = (
+                f"{icons.get(state, chr(9675))}  {index}. "
+                f"{step.get('description', '')} — {state}"
+            )
+            if state == "running":
+                line += f"  (tool: {step.get('tool_name', '')})"
+            if step.get("error"):
+                line += f" — {step['error']}"
+            self._steps.addItem(line)
+        if not record.get("plan_steps"):
+            self._steps.addItem("No plan steps were recorded.")
+        self._steps.setVisible(True)
+        verification = str(
+            record.get("verification_result", "not_applicable")
+        ).replace("_", " ")
+        self.verification_label.setText(
+            f"Verification (separate from execution): {verification}"
+        )
+        summary = str(record.get("result_summary", "")).strip()
+        self._result.setText(summary)
+        self._result.setVisible(bool(summary))
+        # Historical tasks cannot be stopped; controls stay honest.
+        self.stop_button.setEnabled(False)
+        self.abort_button.setEnabled(False)
 
     def refresh(self) -> None:
         task = self._task
@@ -152,6 +206,12 @@ class ExecutionMonitor(QFrame):
         for step in task.plan_steps:
             self._steps.addItem(format_step(step))
         self._steps.setVisible(bool(task.plan_steps))
+        from vyron.app.view_models import verification_label
+
+        self.verification_label.setText(
+            "Verification (separate from execution): "
+            + verification_label(task.verification_result)
+        )
         result = outcome_label(task) if task.status.is_terminal else ""
         self._result.setText(result)
         self._result.setVisible(bool(result))

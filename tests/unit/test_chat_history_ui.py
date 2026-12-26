@@ -1,4 +1,4 @@
-"""Alpha 0.14.1: chat history, sliding sidebar, window fit."""
+"""Chat history, fixed sidebar, window fit (Alpha 0.15)."""
 
 from __future__ import annotations
 
@@ -73,7 +73,7 @@ class ChatHistoryUiTests(UiSmokeTests):
         # Clean start: no instructional welcome clutter.
         self.assertEqual(window.chat.messages, [])
         self.assertEqual(
-            window.input.placeholderText(), "Message VYRON"
+            window.input.placeholderText(), "Type your message..."
         )
         # Process hidden by default; confirmation lives in chat.
         self.assertFalse(window.process_panel.isVisible())
@@ -112,9 +112,10 @@ class ChatHistoryUiTests(UiSmokeTests):
         self.assertTrue(window.sidebar.isVisible())
         window.set_sidebar_open(False, animate=False)
         self.assertFalse(window.sidebar.isVisible())
-        window.sidebar_toggle_button.click()
+        window.set_sidebar_open(True, animate=False)
         self.app.processEvents()
         self.assertTrue(window.sidebar_open)
+        self.assertTrue(window.sidebar.isVisible())
         # Window fits the available work area; composer visible.
         from PySide6.QtGui import QGuiApplication
 

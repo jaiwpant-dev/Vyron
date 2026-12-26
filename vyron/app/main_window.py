@@ -31,13 +31,14 @@ Process panel (Execution Monitor, latest reply, activity log) on the
 right, plus a Settings dialog. All voice, confirmation and engine
 behaviour is unchanged; only the surfaces moved.
 
-Alpha 0.14.1 proper layout: the window fits the available screen
-area (the Windows taskbar can no longer cover the composer), chat
-history is stored locally in SQLite behind a sliding sidebar
-(hamburger toggle, new/switch/delete/clear), the main area is a
-clean chat with a compact orb header, and the Process panel is
-hidden until the user asks for it. Confirmation still surfaces in
-the chat column whenever it is needed.
+Alpha 0.15 implements the VYRON UI design specification: light
+theme, fixed left sidebar (orb/logo, Chat/Tasks/History/Settings,
+Ready-to-assist status, labelled VYRON-1.0 model placeholder,
+profile), chat welcome with prominent glass orb and quick actions,
+truthful Think/Plan/Execute top bar, dedicated Tasks and History
+pages, Execution Monitor as its own view opened explicitly, and a
+Settings page whose choices persist. The window still fits the
+available screen area so the taskbar never covers the composer.
 """
 
 from __future__ import annotations
@@ -47,6 +48,7 @@ import math
 from PySide6.QtCore import QEasingCurve, QPropertyAnimation, Qt, QTimer, Signal
 from PySide6.QtGui import QGuiApplication, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
+    QComboBox,
     QFrame,
     QFileDialog,
     QHBoxLayout,
@@ -54,9 +56,11 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMainWindow,
+    QInputDialog,
     QMessageBox,
     QProgressBar,
     QPushButton,
+    QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -70,8 +74,9 @@ from vyron.app.floating_widget import FloatingWidget
 from vyron.app.orb import OrbWidget
 from vyron.app.qt_adapter import QtEventAdapter
 from vyron.app.response_panel import ResponsePanel
-from vyron.app.settings_panel import SettingsDialog
-from vyron.app.theme import THEME
+from vyron.app.pages import HistoryPage, TasksPage, WelcomeView
+from vyron.app.settings_panel import SettingsPage
+from vyron.app.theme import THEME, THEMES
 from vyron.app.view_models import (
     outcome_kind,
     outcome_label,
@@ -121,17 +126,32 @@ class MainWindow(QMainWindow):
         self._last_command_was_voice = False
         self._attachment: Attachment | None = None
         self._chat_replied: set[str] = set()
-        self._settings_dialog: SettingsDialog | None = None
+        self._settings_dialog: SettingsPage | None = None
+        self.theme_name = "light"
+        self._current_page = "chat"
         # Chat history: persistent repository from the engine when
         # available, otherwise session-only in-memory history.
         self._chat_repo = chat_repository or getattr(
             engine, "chat_repository", None
         )
+        self._task_repo = getattr(engine, "task_repository", None)
+        self._pref_repo = getattr(
+            engine, "preference_repository", None
+        )
         if self._chat_repo is None:
             from vyron.storage.db import Database
-            from vyron.storage.repositories import ChatRepository
+            from vyron.storage.repositories import (
+                ChatRepository,
+                PreferenceRepository,
+                TaskRepository,
+            )
 
-            self._chat_repo = ChatRepository(Database(":memory:"))
+            _db = Database(":memory:")
+            self._chat_repo = ChatRepository(_db)
+            if self._task_repo is None:
+                self._task_repo = TaskRepository(_db)
+            if self._pref_repo is None:
+                self._pref_repo = PreferenceRepository(_db)
         self._conversation_id: str | None = None
         self._task_conversations: dict[str, str] = {}
         self._sidebar_open = True
@@ -141,12 +161,12 @@ class MainWindow(QMainWindow):
         # the default size is fitted to the available work area
         # (taskbar excluded) in _fit_to_available_screen().
         self.setMinimumSize(760, 520)
-        self.resize(1180, 780)
+        self.resize(1280, 820)
         self._fit_to_available_screen()
 
         self.orb = OrbWidget()
         # Compact header orb: present and animated, not dominating.
-        self.orb.setFixedSize(54, 54)
+        self.orb.setFixedSize(52, 52)
         self._state_label = QLabel("Standby")
         self._state_label.setObjectName("stateLabel")
         self._state_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -158,6 +178,7 @@ class MainWindow(QMainWindow):
         self.voice_status_label = QLabel("")
         self.voice_status_label.setObjectName("voiceStatus")
         self.voice_status_label.setWordWrap(True)
+        self.voice_status_label.setMinimumHeight(42)
         self.voice_status_label.setAlignment(
             Qt.AlignmentFlag.AlignLeft
         )
@@ -210,6 +231,7 @@ class MainWindow(QMainWindow):
         self.wake_status_label = QLabel("")
         self.wake_status_label.setObjectName("voiceStatus")
         self.wake_status_label.setWordWrap(True)
+        self.wake_status_label.setMinimumHeight(54)
         self.wake_status_label.setAlignment(Qt.AlignmentFlag.AlignLeft)
 
         self.chip_buttons = []
@@ -248,134 +270,223 @@ class MainWindow(QMainWindow):
         self._log_toggle.setObjectName("collapseToggle")
         self._log_toggle.clicked.connect(self._toggle_log)
 
-        # ---- Alpha 0.14.1 layout -----------------------------------
-        # Header (hamburger, compact orb, state, actions) over
-        # sliding history sidebar | clean chat | process (hidden).
-        self.sidebar_toggle_button = QPushButton("☰")
-        self.sidebar_toggle_button.setObjectName("headerButton")
-        self.sidebar_toggle_button.setFixedSize(40, 40)
-        self.sidebar_toggle_button.setToolTip("Chat history")
-        self.sidebar_toggle_button.clicked.connect(self._toggle_sidebar)
-        self.nav_chat_button = self.sidebar_toggle_button
-        self.nav_process_button = QPushButton("Process")
+        # ---- Alpha 0.15 shell --------------------------------------
+        # Fixed left sidebar | page stack (Chat/Tasks/History/
+        # Settings/Execution Monitor). Chat is the default page and
+        # is never crowded with utility panels.
+        self.chat = ChatPanel()
+        self.chat.speak_requested.connect(
+            lambda text: self._voice.announce(text)
+        )
+        self.welcome = WelcomeView()
+        self.welcome.quick_action.connect(self._quick_action)
+        self._chat_stack = QStackedWidget()
+        self._chat_stack.addWidget(self.welcome)
+        self._chat_stack.addWidget(self.chat)
+
+        # Top bar: waveform/state, Think/Plan/Execute, model, theme.
+        self.mode_labels: dict[str, QLabel] = {}
+        mode_row = QHBoxLayout()
+        mode_row.setSpacing(6)
+        mode_row.setSizeConstraint(QHBoxLayout.SizeConstraint.SetFixedSize)
+        for mode in ("Think", "Plan", "Execute"):
+            label = QLabel(mode)
+            label.setObjectName("modePill")
+            label.setFixedWidth(70)
+            label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            label.setToolTip(
+                f"{mode} lights up only while VYRON is actually "
+                f"{mode.lower()}ing."
+            )
+            self.mode_labels[mode] = label
+            mode_row.addWidget(label)
+        self.model_combo = QComboBox()
+        self.model_combo.addItem("VYRON-1.0 (placeholder)")
+        self.model_combo.setEnabled(False)
+        self.model_combo.setMaximumWidth(112)
+        self.model_combo.setToolTip(
+            "Placeholder model name. The actual brain provider is "
+            "shown in Settings."
+        )
+        self.theme_button = QPushButton("☾")
+        self.theme_button.setObjectName("headerButton")
+        self.theme_button.setToolTip("Switch light / dark theme")
+        self.theme_button.clicked.connect(self._toggle_theme)
+        self.nav_process_button = QPushButton("Monitor")
         self.nav_process_button.setObjectName("headerButton")
-        self.nav_process_button.setFixedHeight(40)
         self.nav_process_button.setToolTip(
-            "Show or hide what VYRON is doing, step by step"
+            "Open the Execution Monitor for the current task"
         )
-        self.nav_settings_button = QPushButton("⚙")
-        self.nav_settings_button.setObjectName("headerButton")
-        self.nav_settings_button.setFixedSize(40, 40)
-        self.nav_settings_button.setToolTip("Settings")
-        self.nav_settings_button.clicked.connect(self._open_settings)
-        self.nav_floating_button = floating_button
-        self.nav_floating_button.setObjectName("headerButton")
-        self.nav_floating_button.setFixedHeight(40)
+        self.nav_process_button.clicked.connect(
+            lambda: self.show_page("monitor")
+        )
+        top_bar = QHBoxLayout()
+        top_bar.setSpacing(THEME.spacing_sm)
+        mode_widget = QWidget()
+        mode_widget.setLayout(mode_row)
+        top_bar.addWidget(mode_widget)
+        top_bar.addStretch(1)
+        top_bar.addWidget(self.nav_process_button)
+        top_bar.addWidget(self.model_combo)
+        top_bar.addWidget(self.theme_button)
 
-        header = QHBoxLayout()
-        header.setContentsMargins(4, 0, 4, 0)
-        header.setSpacing(THEME.spacing_sm)
-        header.addWidget(self.sidebar_toggle_button)
-        header.addWidget(self.orb)
-        header.addWidget(title_label)
-        header.addWidget(self._state_label)
-        header.addStretch(1)
-        header.addWidget(self.wake_button)
-        header.addWidget(self.nav_process_button)
-        header.addWidget(self.nav_floating_button)
-        header.addWidget(self.nav_settings_button)
+        chat_page = QWidget()
+        chat_layout = QVBoxLayout(chat_page)
+        chat_layout.setContentsMargins(16, 14, 16, 16)
+        chat_layout.setSpacing(THEME.spacing_md)
+        chat_layout.addLayout(top_bar)
+        chat_layout.addWidget(self._chat_stack, stretch=1)
+        chat_layout.addWidget(self.confirmation)
+        chat_layout.addWidget(self.composer)
 
-        # Sliding history sidebar.
-        self.sidebar = QFrame()
-        self.sidebar.setObjectName("historySidebar")
-        self.sidebar.setMinimumWidth(0)
-        self.sidebar.setMaximumWidth(264)
-        sidebar_layout = QVBoxLayout(self.sidebar)
-        sidebar_layout.setContentsMargins(12, 14, 12, 12)
-        sidebar_layout.setSpacing(THEME.spacing_sm)
-        self.new_chat_button = QPushButton("＋  New chat")
-        self.new_chat_button.setObjectName("newChatButton")
-        self.new_chat_button.setFixedHeight(40)
-        self.new_chat_button.clicked.connect(self.new_chat)
-        sidebar_layout.addWidget(self.new_chat_button)
-        self.conversation_list = QListWidget()
-        self.conversation_list.setObjectName("conversationList")
-        self.conversation_list.setFocusPolicy(
-            Qt.FocusPolicy.NoFocus
+        self.tasks_page = TasksPage()
+        self.tasks_page.task_opened.connect(self.open_task_detail)
+        self.history_page = HistoryPage()
+        self.history_page.conversation_opened.connect(
+            self._history_open
         )
-        self.conversation_list.itemClicked.connect(
-            self._on_conversation_clicked
+        self.history_page.rename_requested.connect(
+            self._history_rename
         )
-        sidebar_layout.addWidget(self.conversation_list, stretch=1)
-        sidebar_actions = QHBoxLayout()
-        sidebar_actions.setSpacing(THEME.spacing_sm)
-        self.delete_chat_button = QPushButton("Delete")
-        self.delete_chat_button.setObjectName("sidebarActionButton")
-        self.delete_chat_button.setToolTip("Delete this chat")
-        self.delete_chat_button.clicked.connect(
-            lambda: self.delete_current_chat(confirm=True)
+        self.history_page.archive_requested.connect(
+            self._history_archive
         )
-        self.clear_history_button = QPushButton("Clear history")
-        self.clear_history_button.setObjectName("sidebarActionButton")
-        self.clear_history_button.clicked.connect(
+        self.history_page.delete_requested.connect(
+            self._history_delete
+        )
+        self.history_page.new_chat_requested.connect(
+            lambda: (self.new_chat(), self.show_page("chat"))
+        )
+        self.history_page.clear_requested.connect(
             lambda: self.clear_chat_history(confirm=True)
         )
-        sidebar_actions.addWidget(self.delete_chat_button)
-        sidebar_actions.addWidget(self.clear_history_button)
-        sidebar_layout.addLayout(sidebar_actions)
-        sidebar_layout.addWidget(self.mic_level_bar)
-        sidebar_layout.addWidget(self.mic_level_label)
-        sidebar_layout.addWidget(self.voice_status_label)
-        sidebar_layout.addWidget(self.wake_status_label)
-        sidebar_layout.addWidget(self.mute_button)
-        sidebar_layout.addWidget(stop_speaking_button)
-        sidebar_layout.addWidget(version_label)
+        # Compatibility aliases for the conversation list.
+        self.conversation_list = self.history_page.history_list
+        self.new_chat_button = self.history_page.new_button
+        self.delete_chat_button = self.history_page.delete_button
+        self.clear_history_button = self.history_page.clear_button
 
-        # Centre: clean chat, composer fixed at the bottom.
-        self.chat = ChatPanel()
-        centre_column = QVBoxLayout()
-        centre_column.setSpacing(THEME.spacing_sm)
-        centre_column.addWidget(self.chat, stretch=1)
-        centre_column.addWidget(self.confirmation)
-        centre_column.addWidget(self.composer)
+        self.settings_page = SettingsPage(self)
+        self._settings_dialog = self.settings_page
 
-        # Right: Process panel, hidden until asked for.
-        self.process_panel = QFrame()
-        self.process_panel.setObjectName("processPanel")
-        self.process_panel.setFixedWidth(320)
-        process_layout = QVBoxLayout(self.process_panel)
-        process_layout.setContentsMargins(14, 16, 14, 16)
-        process_layout.setSpacing(THEME.spacing_md)
-        process_title = QLabel("Process")
-        process_title.setObjectName("panelHeading")
+        # Execution Monitor: dedicated view, explicit access only.
+        self.process_panel = QWidget()
+        monitor_layout = QVBoxLayout(self.process_panel)
+        monitor_layout.setContentsMargins(32, 24, 32, 24)
+        monitor_layout.setSpacing(THEME.spacing_md)
+        monitor_title = QLabel("Execution Monitor")
+        monitor_title.setObjectName("pageTitle")
+        monitor_subtitle = QLabel(
+            "Real execution stages for the selected task. "
+            "Verification is reported separately from execution."
+        )
+        monitor_subtitle.setObjectName("pageSubtitle")
+        monitor_subtitle.setWordWrap(True)
+        back_button = QPushButton("← Back to Tasks")
+        back_button.setObjectName("headerButton")
+        back_button.clicked.connect(lambda: self.show_page("tasks"))
+        title_row = QHBoxLayout()
+        title_row.addWidget(monitor_title)
+        title_row.addStretch(1)
+        title_row.addWidget(back_button)
         log_row = QHBoxLayout()
         log_row.setContentsMargins(0, 0, 0, 0)
         log_row.addWidget(self._log_toggle)
         log_row.addStretch(1)
-        process_layout.addWidget(process_title)
-        process_layout.addWidget(self.monitor)
-        process_layout.addWidget(self.response, stretch=1)
-        process_layout.addLayout(log_row)
-        process_layout.addWidget(self._log)
-        self.process_panel.setVisible(False)
-        self.nav_process_button.clicked.connect(
-            self._toggle_process_panel
+        monitor_layout.addLayout(title_row)
+        monitor_layout.addWidget(monitor_subtitle)
+        monitor_layout.addWidget(self.monitor, stretch=1)
+        monitor_layout.addWidget(self.response)
+        monitor_layout.addLayout(log_row)
+        monitor_layout.addWidget(self._log)
+
+        self.pages = QStackedWidget()
+        self._page_index = {}
+        for name, page in (
+            ("chat", chat_page),
+            ("tasks", self.tasks_page),
+            ("history", self.history_page),
+            ("settings", self.settings_page),
+            ("monitor", self.process_panel),
+        ):
+            self._page_index[name] = self.pages.addWidget(page)
+
+        # Fixed left sidebar.
+        self.sidebar = QFrame()
+        self.sidebar.setObjectName("sidebar")
+        self.sidebar.setFixedWidth(232)
+        sidebar_layout = QVBoxLayout(self.sidebar)
+        sidebar_layout.setContentsMargins(16, 18, 16, 16)
+        sidebar_layout.setSpacing(THEME.spacing_sm)
+        brand_row = QHBoxLayout()
+        brand_row.setSpacing(10)
+        brand_row.addWidget(self.orb)
+        brand_text = QVBoxLayout()
+        brand_text.setSpacing(0)
+        brand_text.addWidget(title_label)
+        subtitle_label = QLabel("Your AI Agent")
+        subtitle_label.setObjectName("appSubtitle")
+        brand_text.addWidget(subtitle_label)
+        brand_row.addLayout(brand_text)
+        brand_row.addStretch(1)
+        sidebar_layout.addLayout(brand_row)
+        sidebar_layout.addSpacing(14)
+        self.nav_buttons: dict[str, QPushButton] = {}
+        for name, label in (
+            ("chat", "💬   Chat"),
+            ("tasks", "✓   Tasks"),
+            ("history", "◷   History"),
+            ("settings", "⚙   Settings"),
+        ):
+            button = QPushButton(label)
+            button.setObjectName("navButton")
+            button.setFixedHeight(44)
+            button.clicked.connect(
+                lambda _checked=False, n=name: self.show_page(n)
+            )
+            self.nav_buttons[name] = button
+            sidebar_layout.addWidget(button)
+        self.nav_chat_button = self.nav_buttons["chat"]
+        self.nav_tasks_button = self.nav_buttons["tasks"]
+        self.nav_history_button = self.nav_buttons["history"]
+        self.nav_settings_button = self.nav_buttons["settings"]
+        self.sidebar_toggle_button = self.nav_chat_button
+        sidebar_layout.addStretch(1)
+        sidebar_layout.addWidget(self.mic_level_bar)
+        sidebar_layout.addWidget(self.mic_level_label)
+        sidebar_layout.addWidget(self.voice_status_label)
+        sidebar_layout.addWidget(self.wake_status_label)
+        self.ready_label = QLabel("●  Ready to assist")
+        self.ready_label.setObjectName("readyLabel")
+        sidebar_layout.addWidget(self.wake_button)
+        sidebar_layout.addWidget(self.ready_label)
+        model_label = QLabel("Model: VYRON-1.0 (placeholder)")
+        model_label.setObjectName("modelPlaceholder")
+        sidebar_layout.addWidget(model_label)
+        self.profile_button = QPushButton("👤   Profile")
+        self.profile_button.setObjectName("profileButton")
+        self.profile_button.setToolTip(
+            "Profile and preferences live in Settings"
         )
+        self.profile_button.clicked.connect(
+            lambda: self.show_page("settings")
+        )
+        sidebar_layout.addWidget(self.profile_button)
+        sidebar_layout.addWidget(self.mute_button)
+        sidebar_layout.addWidget(stop_speaking_button)
+        self.nav_floating_button = floating_button
+        sidebar_layout.addWidget(self.nav_floating_button)
+        sidebar_layout.addWidget(version_label)
 
         main_row = QHBoxLayout()
+        main_row.setContentsMargins(12, 12, 12, 12)
         main_row.setSpacing(THEME.spacing_md)
         main_row.addWidget(self.sidebar)
-        main_row.addLayout(centre_column, stretch=1)
-        main_row.addWidget(self.process_panel)
-
-        root = QVBoxLayout()
-        root.setContentsMargins(12, 10, 12, 12)
-        root.setSpacing(THEME.spacing_sm)
-        root.addLayout(header)
-        root.addLayout(main_row, stretch=1)
+        main_row.addWidget(self.pages, stretch=1)
         container = QWidget()
-        container.setLayout(root)
+        container.setLayout(main_row)
         self.setCentralWidget(container)
+        self.show_page("chat")
         self._load_initial_conversation()
 
         self._floating = FloatingWidget(engine)
@@ -427,8 +538,8 @@ class MainWindow(QMainWindow):
         available = screen.availableGeometry()
         if available.width() <= 0 or available.height() <= 0:
             return
-        width = min(1180, max(760, available.width() - 24))
-        height = min(780, max(520, available.height() - 24))
+        width = min(1280, max(760, available.width() - 24))
+        height = min(820, max(520, available.height() - 24))
         width = min(width, available.width())
         height = min(height, available.height())
         self.resize(width, height)
@@ -451,37 +562,200 @@ class MainWindow(QMainWindow):
         ):
             self._fit_to_available_screen()
 
-    # -- sliding history sidebar ---------------------------------------
+    # -- navigation / pages (Alpha 0.15) -------------------------------
 
     @property
     def sidebar_open(self) -> bool:
         return self._sidebar_open
 
-    def _toggle_sidebar(self) -> None:
-        self.set_sidebar_open(not self._sidebar_open)
+    @property
+    def current_page(self) -> str:
+        return self._current_page
 
     def set_sidebar_open(self, open_: bool, animate: bool = True) -> None:
         self._sidebar_open = open_
-        target = 264 if open_ else 0
-        if not animate:
-            self.sidebar.setMaximumWidth(target)
-            self.sidebar.setVisible(open_)
+        self.sidebar.setVisible(open_)
+
+    def _toggle_sidebar(self) -> None:
+        self.set_sidebar_open(not self._sidebar_open)
+
+    def show_page(self, name: str) -> None:
+        if name not in self._page_index:
             return
-        if open_:
-            self.sidebar.setVisible(True)
-        animation = QPropertyAnimation(
-            self.sidebar, b"maximumWidth", self
-        )
-        animation.setDuration(220)
-        animation.setStartValue(self.sidebar.maximumWidth())
-        animation.setEndValue(target)
-        animation.setEasingCurve(QEasingCurve.Type.InOutCubic)
-        if not open_:
-            animation.finished.connect(
-                lambda: self.sidebar.setVisible(False)
+        self._current_page = name
+        self.pages.setCurrentIndex(self._page_index[name])
+        for key, button in self.nav_buttons.items():
+            button.setObjectName(
+                "navButtonActive" if key == name else "navButton"
             )
-        self._sidebar_animation = animation
-        animation.start()
+            button.style().unpolish(button)
+            button.style().polish(button)
+        if name == "tasks":
+            self.refresh_tasks()
+        elif name == "history":
+            self._refresh_conversation_list()
+        elif name == "settings":
+            self.settings_page.refresh()
+        elif name == "chat":
+            self.input.setFocus()
+
+    def _quick_action(self, prefill: str) -> None:
+        self.show_page("chat")
+        self.input.setText(prefill)
+        self.input.setFocus()
+        self.input.setCursorPosition(len(prefill))
+
+    # -- preferences / theme -------------------------------------------
+
+    def save_preference(self, key: str, value: str) -> None:
+        if self._pref_repo is not None:
+            try:
+                self._pref_repo.set(key, value)
+            except Exception:
+                pass
+
+    def _preference(self, key: str, default: str = "") -> str:
+        if self._pref_repo is None:
+            return default
+        try:
+            return self._pref_repo.get(key, default) or default
+        except Exception:
+            return default
+
+    def set_theme(self, name: str) -> None:
+        if name not in THEMES:
+            name = "light"
+        self.theme_name = name
+        from PySide6.QtWidgets import QApplication
+
+        app = QApplication.instance()
+        if app is not None:
+            app.setStyleSheet(THEMES[name].stylesheet())
+        self.theme_button.setText(
+            "☀" if name == "dark" else "☾"
+        )
+        self.save_preference("theme", name)
+
+    def _toggle_theme(self) -> None:
+        self.set_theme(
+            "dark" if self.theme_name == "light" else "light"
+        )
+        self.settings_page.refresh()
+
+    def _apply_saved_preferences(self) -> None:
+        theme = self._preference("theme", "light")
+        if theme in THEMES and theme != "light":
+            self.set_theme(theme)
+        else:
+            self.theme_name = "light"
+            self.theme_button.setText("☾")
+        language = self._preference("voice_language", "")
+        if language in ("auto", "hi", "en"):
+            setter = getattr(
+                self._voice, "set_voice_language", None
+            )
+            if callable(setter):
+                setter(language)
+        engine = self._preference("tts_engine", "")
+        if engine in ("edge", "sapi"):
+            setter = getattr(self._voice, "set_tts_engine", None)
+            if callable(setter):
+                setter(engine)
+        if self._preference("spoken_replies", "") == "0":
+            self._voice.set_muted(True)
+            self._refresh_mute_button()
+        if self._preference("wake_enabled", "") == "1":
+            self._voice.set_wake_enabled(True)
+            self._refresh_wake_ui()
+        self.settings_page.refresh()
+
+    # -- tasks page / monitor detail -------------------------------------
+
+    def refresh_tasks(self) -> None:
+        records: dict[str, dict] = {}
+        if self._task_repo is not None:
+            try:
+                for record in self._task_repo.list_tasks(limit=200):
+                    records[record["id"]] = record
+            except Exception:
+                pass
+        # Merge live in-memory tasks (newest truth).
+        try:
+            live = list(self._engine._tasks.values())
+        except Exception:
+            live = []
+        for task in live:
+            records[task.id] = {
+                "id": task.id,
+                "original_request": task.original_request,
+                "interpreted_intent": task.interpreted_intent,
+                "status": task.status.value,
+                "created_at": task.created_at.isoformat(),
+                "updated_at": task.updated_at.isoformat(),
+                "result_summary": task.result_summary,
+                "verification_result": task.verification_result.value,
+            }
+        ordered = sorted(
+            records.values(),
+            key=lambda r: r.get("created_at", ""),
+            reverse=True,
+        )
+        self.tasks_page.set_tasks(ordered)
+
+    def open_task_detail(self, task_id: str) -> None:
+        live = self._engine.get_task(task_id)
+        if live is not None:
+            self._current_task_id = task_id
+            self.monitor.show_task(live)
+            self.response.show_task(live)
+        elif self._task_repo is not None:
+            record = self._task_repo.get_task(task_id)
+            if record is not None:
+                self.monitor.show_task_record(record)
+                self.response.show_message(
+                    "Task detail",
+                    record.get("result_summary", "")
+                    or "No result summary was recorded.",
+                )
+        self.show_page("monitor")
+
+    # -- history page actions ---------------------------------------------
+
+    def _history_open(self, conversation_id: str) -> None:
+        self.open_conversation(conversation_id)
+        self.show_page("chat")
+
+    def _history_rename(self, conversation_id: str) -> None:
+        current = ""
+        for conversation in self._chat_repo.list_conversations():
+            if conversation["id"] == conversation_id:
+                current = conversation["title"]
+                break
+        title, ok = QInputDialog.getText(
+            self, "Rename conversation", "Title:", text=current
+        )
+        if ok and title.strip():
+            self._chat_repo.rename_conversation(
+                conversation_id, title.strip()
+            )
+            self._refresh_conversation_list()
+
+    def _history_archive(
+        self, conversation_id: str, archived: bool
+    ) -> None:
+        self._chat_repo.set_archived(conversation_id, archived)
+        self._refresh_conversation_list()
+
+    def _history_delete(self, conversation_id: str) -> None:
+        if QMessageBox.question(
+            self, "Delete conversation",
+            "Delete this conversation from history?",
+        ) != QMessageBox.StandardButton.Yes:
+            return
+        self._chat_repo.delete_conversation(conversation_id)
+        if conversation_id == self._conversation_id:
+            self.new_chat()
+        self._refresh_conversation_list()
 
     # -- chat history ---------------------------------------------------
 
@@ -491,28 +765,29 @@ class MainWindow(QMainWindow):
             conversations = self._chat_repo.list_conversations()
         except Exception:
             conversations = []
+        conversations = [
+            c for c in conversations if not c.get("archived")
+        ]
         if conversations:
             self._conversation_id = conversations[0]["id"]
             self.chat.load_messages(
                 self._chat_repo.list_messages(self._conversation_id)
             )
         self._refresh_conversation_list()
+        self._update_chat_stack()
 
     def _refresh_conversation_list(self) -> None:
         try:
             conversations = self._chat_repo.list_conversations()
         except Exception:
             conversations = []
-        self.conversation_list.clear()
-        for conversation in conversations:
-            item = QListWidgetItem(conversation["title"])
-            item.setData(
-                Qt.ItemDataRole.UserRole, conversation["id"]
-            )
-            item.setToolTip(conversation["title"])
-            self.conversation_list.addItem(item)
-            if conversation["id"] == self._conversation_id:
-                self.conversation_list.setCurrentItem(item)
+        self.history_page.set_conversations(conversations)
+
+    def _update_chat_stack(self) -> None:
+        """Welcome when empty, conversation after first message."""
+        self._chat_stack.setCurrentWidget(
+            self.chat if self.chat.messages else self.welcome
+        )
 
     def _ensure_conversation(self) -> str:
         if self._conversation_id is None:
@@ -534,6 +809,7 @@ class MainWindow(QMainWindow):
     def new_chat(self) -> None:
         self._conversation_id = None
         self.chat.clear()
+        self._update_chat_stack()
         self._refresh_conversation_list()
         self.input.setFocus()
 
@@ -544,6 +820,7 @@ class MainWindow(QMainWindow):
         except Exception:
             messages = []
         self.chat.load_messages(messages)
+        self._update_chat_stack()
         self._refresh_conversation_list()
         self.input.setFocus()
 
@@ -592,6 +869,7 @@ class MainWindow(QMainWindow):
         if attachment is not None:
             display += f"\n📎 {attachment.name}"
         self.chat.add_message("user", display)
+        self._update_chat_stack()
         conversation_id = self._ensure_conversation()
         # Display text only: attachment excerpts are never stored.
         self._store_message(conversation_id, "user", display)
@@ -619,6 +897,7 @@ class MainWindow(QMainWindow):
         self._task_conversations[task.id] = conversation_id
         self.response.show_task(task)
         self.monitor.show_task(task)
+        self.refresh_tasks()
 
     # -- attachments / settings / panels (Alpha 0.14) --------------------
 
@@ -650,17 +929,13 @@ class MainWindow(QMainWindow):
         return self._attachment
 
     def _toggle_process_panel(self) -> None:
-        self.process_panel.setVisible(
-            not self.process_panel.isVisible()
-        )
+        if self._current_page == "monitor":
+            self.show_page("chat")
+        else:
+            self.show_page("monitor")
 
     def _open_settings(self) -> None:
-        if self._settings_dialog is None:
-            self._settings_dialog = SettingsDialog(self)
-        self._settings_dialog.refresh()
-        self._settings_dialog.show()
-        self._settings_dialog.raise_()
-        self._settings_dialog.activateWindow()
+        self.show_page("settings")
 
     def brain_status_text(self) -> str:
         try:
@@ -686,9 +961,38 @@ class MainWindow(QMainWindow):
         self.voice_status_label.style().unpolish(self.voice_status_label)
         self.voice_status_label.style().polish(self.voice_status_label)
 
+    def _set_orb_state(self, state: SessionState) -> None:
+        self.orb.set_state(state)
+        self.welcome.orb.set_state(state)
+
+    def _set_orb_outcome(self, kind) -> None:
+        self.orb.set_outcome(kind)
+        self.welcome.orb.set_outcome(kind)
+
     def _set_state_text(self, text: str) -> None:
         self._state_label.setText(text)
         self._hero_state.setText(text)
+        lowered = text.lower()
+        active = None
+        if lowered.startswith(("thinking", "transcribing")):
+            active = "Think"
+        elif lowered.startswith("planning"):
+            active = "Plan"
+        elif lowered.startswith(("working", "executing")):
+            active = "Execute"
+        for mode, label in self.mode_labels.items():
+            label.setObjectName(
+                "modePillActive" if mode == active else "modePill"
+            )
+            label.style().unpolish(label)
+            label.style().polish(label)
+        if hasattr(self, "ready_label"):
+            self.ready_label.setText(
+                "●  Ready to assist"
+                if lowered in ("standby", "waiting for wake word")
+                or lowered.startswith("done")
+                else f"●  {text}"
+            )
 
     def _toggle_floating(self) -> None:
         self._floating.setVisible(not self._floating.isVisible())
@@ -799,14 +1103,14 @@ class MainWindow(QMainWindow):
         except ValueError:
             return
         if state is VoiceState.WAKE_LISTENING:
-            self.orb.set_state(SessionState.WAITING_FOR_WAKE_WORD)
+            self._set_orb_state(SessionState.WAITING_FOR_WAKE_WORD)
             self._floating.set_state(SessionState.WAITING_FOR_WAKE_WORD)
             self._set_state_text("Waiting for wake word")
-            self.mic_button.setText(f"●  Speak ({MIC_SHORTCUT})")
+            self.mic_button.setText(f"🎙  Speak ({MIC_SHORTCUT})")
             self.mic_button.setEnabled(True)
             self.mic_button.setProperty("listening", False)
         elif state is VoiceState.RECORDING:
-            self.orb.set_state(SessionState.LISTENING)
+            self._set_orb_state(SessionState.LISTENING)
             self._floating.set_state(SessionState.LISTENING)
             self._set_state_text("Listening…")
             self.mic_button.setText("■  Stop listening")
@@ -823,7 +1127,7 @@ class MainWindow(QMainWindow):
             # Distinct orb state (Alpha 0.11.1): previously the orb
             # kept the Listening pulse, so transcribing looked
             # exactly like still recording.
-            self.orb.set_state(SessionState.THINKING)
+            self._set_orb_state(SessionState.THINKING)
             self._floating.set_state(SessionState.THINKING)
             self._set_state_text("Transcribing…")
             self.mic_button.setText("Transcribing…")
@@ -836,7 +1140,7 @@ class MainWindow(QMainWindow):
             # (Earlier, an error during transcription left the label
             # stuck on "Transcribing…" because the orb was no longer
             # in the listening state.)
-            self.mic_button.setText(f"●  Speak ({MIC_SHORTCUT})")
+            self.mic_button.setText(f"🎙  Speak ({MIC_SHORTCUT})")
             self.mic_button.setEnabled(True)
             self.mic_button.setProperty("listening", False)
             if self.orb.state in (
@@ -844,7 +1148,7 @@ class MainWindow(QMainWindow):
                 SessionState.WAITING_FOR_WAKE_WORD,
                 SessionState.THINKING,
             ):
-                self.orb.set_state(SessionState.STANDBY)
+                self._set_orb_state(SessionState.STANDBY)
                 self._floating.set_state(SessionState.STANDBY)
             if self._state_label.text().startswith(
                 ("Listening", "Transcribing", "Waiting for wake word")
@@ -879,10 +1183,10 @@ class MainWindow(QMainWindow):
         self._store_message(self._conversation_id, "vyron", message)
         self._log.addItem(f"Voice: {message}")
         self._log.scrollToBottom()
-        self.mic_button.setText(f"●  Speak ({MIC_SHORTCUT})")
+        self.mic_button.setText(f"🎙  Speak ({MIC_SHORTCUT})")
         self.mic_button.setEnabled(True)
         if self._voice.state is VoiceState.WAKE_LISTENING:
-            self.orb.set_state(SessionState.WAITING_FOR_WAKE_WORD)
+            self._set_orb_state(SessionState.WAITING_FOR_WAKE_WORD)
             self._floating.set_state(SessionState.WAITING_FOR_WAKE_WORD)
             self._set_state_text("Waiting for wake word")
         elif self.orb.state in (
@@ -890,7 +1194,7 @@ class MainWindow(QMainWindow):
             SessionState.WAITING_FOR_WAKE_WORD,
             SessionState.THINKING,
         ):
-            self.orb.set_state(SessionState.STANDBY)
+            self._set_orb_state(SessionState.STANDBY)
             self._floating.set_state(SessionState.STANDBY)
             self._set_state_text("Standby")
         self.mic_level_bar.setValue(0)
@@ -900,6 +1204,8 @@ class MainWindow(QMainWindow):
     # -- events --------------------------------------------------------------
 
     def _on_event(self, event: Event) -> None:
+        if event.type is EventType.CONFIRMATION_REQUESTED:
+            self.show_page("chat")
         if event.type is EventType.SESSION_STATE_CHANGED and event.session_state:
             # While voice owns the orb (wake listening, recording,
             # transcribing), engine session states must not hide
@@ -918,6 +1224,7 @@ class MainWindow(QMainWindow):
                 self.response.show_task(task)
                 self.monitor.show_task(task)
                 if event.type in _TERMINAL_EVENTS:
+                    self.refresh_tasks()
                     self._apply_outcome(task)
                     if task.id not in self._chat_replied:
                         self._chat_replied.add(task.id)
@@ -949,6 +1256,7 @@ class MainWindow(QMainWindow):
                             None, self._conversation_id
                         ):
                             self.chat.add_message("vyron", reply)
+                            self._update_chat_stack()
                     # Alpha 0.12: short ack in the user's language
                     # ("Ho gaya." / "Done."), then a follow-up
                     # listening window when wake word is on.
@@ -991,12 +1299,21 @@ class MainWindow(QMainWindow):
                         QTimer.singleShot(4000, self._restore_wake_orb)
 
     def _apply_session_state(self, state: SessionState) -> None:
-        self.orb.set_state(state)
+        self._set_orb_state(state)
         self._floating.set_state(state)
         # After a task finishes the label keeps showing its outcome
         # (Done/Error/Stopped) until new work starts; the transient
         # reporting/standby states must not wipe it instantly.
-        if state in (
+        if state is SessionState.THINKING:
+            task = (
+                self._engine.get_task(self._current_task_id)
+                if self._current_task_id else None
+            )
+            if task is not None and task.status.value == "planning":
+                self._set_state_text("Planning…")
+            else:
+                self._set_state_text(session_state_label(state))
+        elif state in (
             SessionState.THINKING,
             SessionState.EXECUTING,
             SessionState.LISTENING,
@@ -1007,14 +1324,14 @@ class MainWindow(QMainWindow):
 
     def _restore_wake_orb(self) -> None:
         if self._voice.state is VoiceState.WAKE_LISTENING:
-            self.orb.set_state(SessionState.WAITING_FOR_WAKE_WORD)
+            self._set_orb_state(SessionState.WAITING_FOR_WAKE_WORD)
             self._floating.set_state(SessionState.WAITING_FOR_WAKE_WORD)
             self._set_state_text("Waiting for wake word")
             self._refresh_wake_ui()
 
     def _apply_outcome(self, task: Task) -> None:
         kind = outcome_kind(task)
-        self.orb.set_outcome(kind)
+        self._set_orb_outcome(kind)
         self._floating.set_outcome(kind)
         self._set_state_text(outcome_label(task))
 
