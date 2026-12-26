@@ -68,8 +68,10 @@ class SttRequestTests(unittest.TestCase):
         self.assertIn(b'name="file"; filename="vyron-voice.wav"', payload)
         self.assertIn(b"Content-Type: audio/wav", payload)
         self.assertIn(WAV, payload)
-        # No language field: Whisper auto-detects Hindi/English/Hinglish.
-        self.assertNotIn(b'name="language"', payload)
+        # Alpha 0.16.1: language pinned (auto -> hi) so Hinglish is
+        # never mis-detected as Turkish; verbose_json for detection.
+        self.assertIn(b'name="language"', payload)
+        self.assertIn(b"verbose_json", payload)
         boundary = headers["Content-Type"].split("boundary=")[1]
         self.assertTrue(payload.endswith(f"--{boundary}--\r\n".encode()))
 

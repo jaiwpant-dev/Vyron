@@ -7,9 +7,14 @@ the brain providers. Cloudflare in front of api.groq.com blocks
 urllib's default agent (HTTP 403, error 1010), so the VYRON
 User-Agent header is required, exactly as for the brain.
 
-No ``language`` field is sent, so Whisper auto-detects English,
-Hindi, and Hinglish (Roman-script Hindi). A short prompt biases
-transcription towards command-style Hinglish spelling.
+Alpha 0.16.1: a ``language`` field IS sent. Without it Whisper
+auto-detection misheard Hinglish as Turkish-like gibberish and the
+brain was asked to clarify nonsense. The user's voice-language
+setting maps Auto/Hindi -> ``hi`` (this user speaks Hinglish;
+English words/commands still transcribe fine) and English -> ``en``.
+``verbose_json`` returns the detected language; a foreign/gibberish
+result is retried once with ``hi`` and otherwise rejected with an
+ask-to-repeat message instead of reaching the brain.
 
 Privacy: audio is sent to Groq only for a command the user chose to
 record - push-to-talk, or after the local wake word was heard.
@@ -28,16 +33,61 @@ import uuid
 from typing import Optional, Protocol
 
 from vyron.brain.providers import USER_AGENT, Transport, _urllib_transport
+from vyron.core.language_guard import looks_foreign  # noqa: F401  (re-exported)
 
 GROQ_TRANSCRIPTIONS_URL = "https://api.groq.com/openai/v1/audio/transcriptions"
 DEFAULT_STT_MODEL = "whisper-large-v3"
 _TRANSCRIPTION_PROMPT = (
-    "VYRON conversation and desktop commands in English, Hindi, "
-    "or Hinglish (Roman Hindi), for example: hey vyron, kaise ho, "
-    "kaisa hai, kya haal hai, calculator kholo, chrome kholo, "
-    "downloads kholo, battery kitni hai, status batao, "
-    "recursion kya hota hai, bhai aaj DSA mein maza aaya."
+    "Transcribe exactly as spoken, in Roman-script Hinglish or "
+    "English. Do not translate. The speaker is an Indian user "
+    "talking to VYRON, a desktop assistant. Common words: VYRON, "
+    "bhai, kaise ho, kya haal hai, calculator kholo, Chrome kholo, "
+    "YouTube par gaana chalao, downloads kholo, battery kitni hai, "
+    "status batao, recursion kya hota hai, DSA, GitHub, WhatsApp, "
+    "notepad kholo, band karo, ruko, haan, nahi, theek hai, "
+    "samjhao, batao, kholo, chalao. Example: hey vyron, bhai "
+    "recursion detail mein samjhao code ke saath."
 )
+
+# Detected-language values (verbose_json) we accept for this user.
+_ACCEPTED_LANGUAGES = {"hi", "en", "ur", "hindi", "english", "urdu"}
+# Devanagari command vocabulary -> Roman, so the deterministic
+# router sees the same spelling whether Whisper (language=hi)
+# writes Devanagari or Roman. Unknown words are kept as-is; the
+# brain understands Devanagari fine.
+_DEVANAGARI_ROMAN = {
+    "कैलकुलेटर": "calculator", "क्रोम": "chrome", "नोटपैड": "notepad",
+    "खोलो": "kholo", "खोल": "khol", "बंद": "band", "करो": "karo",
+    "चलाओ": "chalao", "बताओ": "batao", "बता": "bata",
+    "समझाओ": "samjhao", "कैसे": "kaise", "कैसा": "kaisa",
+    "क्या": "kya", "हाल": "haal", "है": "hai", "हैं": "hain",
+    "हो": "ho", "भाई": "bhai", "रुको": "ruko", "रुक": "ruk",
+    "बस": "bas", "चुप": "chup", "हाँ": "haan", "नहीं": "nahi",
+    "ठीक": "theek", "वायरन": "vyron", "स्टेटस": "status",
+    "बैटरी": "battery", "कितनी": "kitni", "डाउनलोड": "downloads",
+    "यूट्यूब": "youtube", "गाना": "gaana", "में": "mein",
+    "मुझे": "mujhe", "मेरा": "mera", "आज": "aaj", "और": "aur",
+    "फिर": "phir", "भी": "bhi", "कुछ": "kuch", "सब": "sab",
+}
+
+
+def normalize_transcript(text: str) -> str:
+    """Collapse whitespace; map known Devanagari words to Roman."""
+    words = []
+    for word in (text or "").split():
+        stripped = word.strip(".,!?।")
+        words.append(_DEVANAGARI_ROMAN.get(stripped, word))
+    return " ".join(words).strip()
+
+
+def whisper_language(preference: str) -> str:
+    """Settings Auto/Hindi/English -> Whisper language code.
+
+    Auto defaults to Hindi for this Hinglish-speaking user: forcing
+    ``hi`` stops Turkish mis-detection, and English commands/words
+    still transcribe (code-switching is normal in Hinglish).
+    """
+    return "en" if preference == "en" else "hi"
 
 
 def looks_garbled(text: str) -> bool:
@@ -53,6 +103,8 @@ def looks_garbled(text: str) -> bool:
         return True
     letters = sum(ch.isalpha() for ch in cleaned)
     if letters == 0 or letters / max(len(cleaned), 1) < 0.5:
+        return True
+    if looks_foreign(cleaned):
         return True
     words = cleaned.split()
     return (
@@ -128,6 +180,12 @@ class GroqWhisperSTT:
         self.model = model
         self._timeout = timeout_seconds
         self._transport = transport or _urllib_transport
+        # Settings voice language: auto | hi | en (Alpha 0.16.1).
+        self.preferred_language = "auto"
+
+    def set_preferred_language(self, language: str) -> None:
+        if language in ("auto", "hi", "en"):
+            self.preferred_language = language
 
     def available(self) -> bool:
         return bool(self._api_key)
@@ -141,11 +199,35 @@ class GroqWhisperSTT:
                 "'python -m vyron.setup_brain --groq' and restart "
                 "VYRON. Typed commands still work.",
             )
+        language = whisper_language(self.preferred_language)
+        text, detected = self._attempt(audio_wav, language)
+        if self._is_foreign(text, detected):
+            if language != "hi":
+                # One retry pinned to Hindi before giving up.
+                text, detected = self._attempt(audio_wav, "hi")
+            if self._is_foreign(text, detected):
+                raise SttError(
+                    "garbled",
+                    f'I heard "{text}" but it was not clear. '
+                    "Please say it again a little closer to the "
+                    "microphone, or type it.",
+                )
+        return normalize_transcript(text)
+
+    @staticmethod
+    def _is_foreign(text: str, detected: str) -> bool:
+        if detected and detected.lower() not in _ACCEPTED_LANGUAGES:
+            return True
+        return looks_foreign(text)
+
+    def _attempt(self, audio_wav: bytes, language: str):
+        """One Whisper call -> (text, detected_language)."""
         boundary = f"vyron-{uuid.uuid4().hex}"
         payload = build_multipart(
             fields={
                 "model": self.model,
-                "response_format": "json",
+                "language": language,
+                "response_format": "verbose_json",
                 "temperature": "0",
                 "prompt": _TRANSCRIPTION_PROMPT,
             },
@@ -211,7 +293,8 @@ class GroqWhisperSTT:
                 "again a little closer to the microphone, or type "
                 "the command.",
             )
-        return text.strip()
+        detected = data.get("language") if isinstance(data, dict) else ""
+        return text.strip(), str(detected or "")
 
     def _http_error_detail(self, exc) -> str:
         """Short sanitised provider detail from an HTTP error body.

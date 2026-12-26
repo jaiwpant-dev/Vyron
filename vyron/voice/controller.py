@@ -956,12 +956,13 @@ class VoiceController:
         if language not in ("auto", "hi", "en"):
             return
         self.voice_language = language
-        setter = getattr(self._tts, "set_preferred_language", None)
-        if callable(setter):
-            try:
-                setter(language)
-            except Exception:
-                pass
+        for target in (self._tts, self._stt):
+            setter = getattr(target, "set_preferred_language", None)
+            if callable(setter):
+                try:
+                    setter(language)
+                except Exception:
+                    pass
 
     def set_tts_engine(self, engine: str) -> None:
         """Switch speech engine live; unknown/fake TTS is left alone."""
