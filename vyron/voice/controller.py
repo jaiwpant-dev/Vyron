@@ -474,14 +474,26 @@ class VoiceController:
         self._play_ack_sound()
         self.announce(wake_ack(self.last_language, self._ack_index))
         self._ack_index += 1
-        # Brief pause so "Yes?" is not recorded as part of the
-        # command; the UI already shows Listening.
-        try:
-            self._pending_timer = self._make_timer(
-                self._wake_reply_delay, self._begin_wake_recording
-            )
-        except Exception:
+        # Alpha 0.12.1: wait for the spoken ack to FINISH before
+        # opening the recorder. 0.12 started recording 0.35s after
+        # a ~1.5s ack ("Haan, sun raha hoon."), so VYRON recorded
+        # its own voice into every wake command and the transcript
+        # came back garbled/refused - voice looked dead while
+        # typed commands worked. Bounded wait, never stuck.
+        def begin_after_ack() -> None:
+            deadline = self._clock() + 3.0
+            # Give TTS a moment to actually start.
+            time.sleep(self._wake_reply_delay)
+            while (
+                getattr(self._tts, "is_speaking", False)
+                and self._clock() < deadline
+            ):
+                time.sleep(0.05)
             self._begin_wake_recording()
+
+        threading.Thread(
+            target=begin_after_ack, name="vyron-wake-ack", daemon=True
+        ).start()
 
     def _begin_wake_recording(self) -> None:
         with self._lock:

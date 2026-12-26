@@ -216,8 +216,9 @@ class WakeControllerTests(unittest.TestCase):
         self.assertEqual(tts.spoken, ["Yes, I'm listening."])
         self.assertEqual(recorder.started, 0)  # brief "Yes?" pause
 
-        FakeTimer.instances[-1].fire()  # pause over: record command
-        self.assertEqual(recorder.started, 1)
+        # 0.12.1: recording starts after the ack finishes speaking
+        # (never records VYRON's own ack into the command).
+        self.assertTrue(wait_until(lambda: recorder.started == 1))
         self.assertTrue(controller.stop_recording())
         self.assertTrue(controller.wait_idle(5))
         self.assertEqual(self.transcripts, ["calculator kholo"])
