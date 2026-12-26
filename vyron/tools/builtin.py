@@ -82,8 +82,11 @@ HELP_TEXT_WITH_BRAIN = HELP_TEXT + (
     " The brain is configured, so free-form requests also work, for "
     "example 'bhai calculator khol de aur status bhi bata', 'mujhe "
     "kuch likhna hai', or 'downloads khol ke battery bhi bata'. I can "
-    "only use my registered tools; anything else I will decline "
-    "honestly."
+    "only use my registered tools for actions; anything else I will "
+    "decline honestly. I can also just chat: greet me, ask questions "
+    "('recursion kya hota hai'), or talk in Hinglish - I remember the "
+    "last few turns of this session ('conversation clear karo' "
+    "forgets them)."
 )
 
 HELP_TEXT_NO_BRAIN = HELP_TEXT + (
@@ -109,15 +112,15 @@ def help_spec() -> ToolSpec:
 def chat_reply_spec() -> ToolSpec:
     return ToolSpec(
         name="chat_reply",
-        description="Reply briefly to a greeting or small talk.",
+        description="Reply to conversation (read-only, executes nothing).",
         risk_tier=RiskTier.READ_ONLY,
         cancellable=True,
         timeout_seconds=5.0,
         idempotent=True,
         input_schema={
             "text": ArgumentSpec(
-                type=str, non_empty=True, max_length=200,
-                description="Fixed short reply from the router.",
+                type=str, non_empty=True, max_length=800,
+                description="Conversational reply text.",
             )
         },
     )
@@ -177,9 +180,9 @@ def build_default_registry(
     registry.register(status_spec(), _status_tool)
 
     def _chat_reply_tool(arguments, token):
-        # The reply text is fixed by the deterministic router; the
-        # length cap keeps this from becoming a general speak tool.
-        text = str(arguments.get("text", ""))[:200].strip()
+        # Reply text comes from the router (greetings) or the brain
+        # (conversation); read-only, executes nothing.
+        text = str(arguments.get("text", ""))[:800].strip()
         result = ToolResult.ok(text or "Yes, I am here.")
         result.verification = VerificationStatus.VERIFIED
         return result

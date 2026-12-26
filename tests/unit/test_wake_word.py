@@ -539,10 +539,10 @@ class ChatReplyTests(unittest.TestCase):
             result = route(text)
             self.assertTrue(result.matched, text)
             self.assertEqual(result.intent, "chat_reply")
-            self.assertIn("Yes, I am here", result.arguments["text"])
+            self.assertTrue(result.arguments["text"].strip())
         result = route("kaise ho")
         self.assertEqual(result.intent, "chat_reply")
-        self.assertIn("working well", result.arguments["text"])
+        self.assertIn("bhai", result.arguments["text"])
         self.assertEqual(route("thank you").intent, "chat_reply")
         self.assertEqual(route("tum kaun ho").intent, "chat_reply")
         # Commands still win over chat.
@@ -562,9 +562,7 @@ class ChatReplyTests(unittest.TestCase):
             engine.wait_for_task(task.id, 5)
             self.assertEqual(task.interpreted_intent, "chat_reply")
             spoken = spoken_summary("", response_body(task))
-            self.assertEqual(
-                spoken, "I am ready and working well."
-            )
+            self.assertTrue(spoken.strip())
         finally:
             engine.shutdown()
 

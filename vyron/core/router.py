@@ -616,57 +616,95 @@ def _send_route(text: str, language: str) -> RouteResult | None:
 
 
 
-# Conversational replies (Alpha 0.11): a wake-word assistant must
-# answer "hey vyron" / "kaise ho" like it heard you, briefly and
-# honestly. These are fixed replies, not fake open-ended chat.
-_CHAT_PHRASES: dict[tuple[str, ...], str] = {}
+# Conversational replies: exact greetings/small talk answer locally
+# and instantly with varied natural replies (rotating, so it never
+# sounds like one fixed script), in the user's language. Open-ended
+# chat/questions go to the brain (Alpha 0.13) - these local replies
+# are also the offline/no-key fallback.
+_CHAT_PHRASES: dict[tuple[str, ...], tuple[str, ...]] = {}
+_CHAT_COUNTERS: dict[tuple[str, ...], int] = {}
 
 
-def _chat(phrases, reply):
+def _chat(phrases, replies):
+    if isinstance(replies, str):
+        replies = (replies,)
     for phrase in phrases:
-        _CHAT_PHRASES[tuple(phrase.split())] = reply
+        _CHAT_PHRASES[tuple(phrase.split())] = tuple(replies)
 
 
 _chat(
-    ["hey", "hi", "hello", "namaste", "vyron", "hey vyron",
-     "hi vyron", "hello vyron", "namaste vyron", "suno", "suno vyron",
-     "vyron suno", "yes", "haan", "han"],
-    "Yes, I am here. Tell me a command, for example "
-    "'calculator kholo' or 'status batao'.",
+    ["hey", "hi", "hello", "vyron", "hey vyron", "hi vyron",
+     "hello vyron", "yes"],
+    ("Yes, I am here. Bol bhai, kya karna hai?",
+     "Haan bhai, sun raha hoon. Bata, kya scene hai?",
+     "Hello! Main ready hoon - command de ya bas baat kar le.",
+     "Yes? Bol, main yahin hoon."),
 )
 _chat(
-    ["kaise ho", "kaise ho vyron", "vyron kaise ho", "how are you",
-     "how are you vyron", "kaisa hai", "sab theek hai",
-     "sab thik hai", "theek ho"],
-    "I am ready and working well. Tell me a command, for example "
-    "'chrome kholo' or 'battery kitni hai'.",
+    ["namaste", "namaste vyron", "suno", "suno vyron", "vyron suno",
+     "haan", "han"],
+    ("Haan bhai, bol. Main sun raha hoon.",
+     "Ji bhai, batao kya karna hai?",
+     "Haan, yahin hoon. Bol kya scene hai?"),
 )
 _chat(
-    ["thank you", "thanks", "shukriya", "dhanyavaad", "dhanyavad",
-     "thank you vyron", "shukriya vyron", "bahut badhiya",
-     "good job", "well done"],
-    "You are welcome.",
+    ["kaise ho", "kaise ho vyron", "vyron kaise ho", "kaisa hai",
+     "sab theek hai", "sab thik hai", "theek ho", "kya haal chaal"],
+    ("Main badhiya hoon bhai, full ready. Tu bata, tera kya haal hai?",
+     "Sab theek hai, bas tere command ka wait kar raha tha. Tu suna?",
+     "Mast hoon. Tu bata, aaj kya karna hai?"),
 )
 _chat(
-    ["bye", "goodbye", "alvida", "bye vyron", "good night",
-     "goodnight"],
-    "Goodbye. I will be here when you need me.",
+    ["how are you", "how are you vyron"],
+    ("I am doing great, thanks for asking. How about you?",
+     "All good here, ready when you are. How is your day going?",
+     "Pretty well! Tell me, what are we doing today?"),
 )
 _chat(
-    ["good morning", "good afternoon", "good evening",
-     "good morning vyron"],
-    "Hello. I am ready - tell me a command.",
+    ["thank you", "thanks", "thank you vyron", "good job",
+     "well done", "bahut badhiya"],
+    ("Anytime bhai, yahi toh kaam hai mera.",
+     "Shukriya! Aur kuch karna hai toh bol de.",
+     "Welcome bhai. Next command ready hai toh de de."),
 )
 _chat(
-    ["who are you", "tum kaun ho", "aap kaun ho", "kaun ho tum",
-     "your name", "tumhara naam kya hai", "naam kya hai"],
-    "I am VYRON, your personal desktop agent. Say 'help' to hear "
-    "what I can do.",
+    ["shukriya", "dhanyavaad", "dhanyavad", "shukriya vyron"],
+    ("Koi baat nahi bhai, hamesha ready hoon.",
+     "Arre welcome. Aur bata, kya karna hai?"),
+)
+_chat(
+    ["bye", "goodbye", "alvida", "bye vyron"],
+    ("Bye bhai, milte hain. Jab zaroorat ho bas 'hey VYRON' bol dena.",
+     "Chalo bhai, dhyaan rakhna. Main yahin rahunga."),
+)
+_chat(
+    ["good night", "goodnight"],
+    ("Good night bhai, aaram se so. Kal phir baat karte hain.",),
+)
+_chat(
+    ["good morning", "good morning vyron"],
+    ("Good morning bhai! Neend theek hui? Bata, aaj ka plan kya hai?",
+     "Subah ho gayi bhai. Chai ho gayi? Bol, kya karna hai aaj?"),
+)
+_chat(
+    ["good afternoon", "good evening"],
+    ("Hello bhai, kaisa chal raha hai din? Bata kya karna hai.",),
+)
+_chat(
+    ["who are you", "your name"],
+    ("I am VYRON, your personal desktop agent. I can run commands "
+     "and chat - try asking me anything, or say 'help'.",),
+)
+_chat(
+    ["tum kaun ho", "aap kaun ho", "kaun ho tum",
+     "tumhara naam kya hai", "naam kya hai"],
+    ("Main VYRON hoon bhai, tera personal desktop agent. Command bhi "
+     "chala sakta hoon aur baat bhi kar sakta hoon - kuch bhi pooch le.",),
 )
 _chat(
     ["kuch bolo", "bolo", "baat karo", "chat karo", "talk to me"],
-    "I can chat briefly and run commands. Try 'kaise ho', or give "
-    "me a command like 'youtube kholo'.",
+    ("Haan bhai, bol raha hoon. Tu suna, aaj kya chal raha hai? "
+     "Koi sawaal hai toh pooch le, ya command de de.",),
 )
 
 
@@ -674,9 +712,12 @@ def _chat_route(words, language):
     content = tuple(
         w for w in words if w not in ("bhai", "yaar", "please", "zara")
     )
-    reply = _CHAT_PHRASES.get(content)
-    if reply is None:
+    replies = _CHAT_PHRASES.get(content)
+    if replies is None:
         return None
+    index = _CHAT_COUNTERS.get(content, 0)
+    _CHAT_COUNTERS[content] = index + 1
+    reply = replies[index % len(replies)]
     return RouteResult(
         matched=True,
         intent="chat_reply",

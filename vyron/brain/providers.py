@@ -47,8 +47,18 @@ class ChatProvider(Protocol):
     name: str
     model: str
 
-    def complete(self, system_prompt: str, user_prompt: str) -> str:
-        """Return the model's reply text, or raise ProviderError."""
+    def complete(
+        self, system_prompt: str, user_prompt: str,
+        json_mode: bool | None = None, temperature: float | None = None,
+    ) -> str:
+        """Return the model's reply text, or raise ProviderError.
+
+        ``json_mode=None`` keeps the provider default (JSON for the
+        planner); chat passes ``json_mode=False`` for natural text
+        inside the JSON envelope the planner still expects... in
+        practice the envelope stays JSON, so this only relaxes the
+        provider-side forced-JSON setting when asked.
+        """
         ...
 
 
@@ -58,7 +68,7 @@ Transport = Callable[[str, dict, bytes, float], bytes]
 # A real application User-Agent is required: Cloudflare in front of
 # api.groq.com blocks urllib's default "Python-urllib/3.x" agent with
 # HTTP 403 error code 1010 (Browser Integrity Check).
-USER_AGENT = "VYRON/0.11.2 (+https://github.com/jaiwpant-dev/Vyron)"
+USER_AGENT = "VYRON/0.13.0 (+https://github.com/jaiwpant-dev/Vyron)"
 
 
 def _urllib_transport(url: str, headers: dict, payload: bytes, timeout: float) -> bytes:
@@ -155,16 +165,19 @@ class OpenAICompatibleProvider:
         self._json_mode = json_mode
         self._transport = transport or _urllib_transport
 
-    def complete(self, system_prompt: str, user_prompt: str) -> str:
+    def complete(
+        self, system_prompt: str, user_prompt: str,
+        json_mode: bool | None = None, temperature: float | None = None,
+    ) -> str:
         body: dict = {
             "model": self.model,
             "messages": [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
             ],
-            "temperature": 0,
+            "temperature": 0 if temperature is None else temperature,
         }
-        if self._json_mode:
+        if self._json_mode if json_mode is None else json_mode:
             body["response_format"] = {"type": "json_object"}
         headers = {
             "Content-Type": "application/json",
@@ -207,16 +220,21 @@ class GeminiProvider:
         self._timeout = timeout_seconds
         self._transport = transport or _urllib_transport
 
-    def complete(self, system_prompt: str, user_prompt: str) -> str:
+    def complete(
+        self, system_prompt: str, user_prompt: str,
+        json_mode: bool | None = None, temperature: float | None = None,
+    ) -> str:
+        generation: dict = {
+            "temperature": 0 if temperature is None else temperature,
+        }
+        if json_mode is None or json_mode:
+            generation["responseMimeType"] = "application/json"
         body = {
             "systemInstruction": {"parts": [{"text": system_prompt}]},
             "contents": [
                 {"role": "user", "parts": [{"text": user_prompt}]}
             ],
-            "generationConfig": {
-                "temperature": 0,
-                "responseMimeType": "application/json",
-            },
+            "generationConfig": generation,
         }
         headers = {
             "Content-Type": "application/json",

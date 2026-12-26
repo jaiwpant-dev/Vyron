@@ -9,9 +9,26 @@ The core loop is: **understand → plan → permission check → execute →
 verify → report**. VYRON is an agent that does work, not a chatbot that
 only describes work.
 
-## Current status: Alpha 0.12.1 (microphone selection)
+## Current status: Alpha 0.13.0 (conversation)
 
-Alpha 0.12.1 makes the wake word active: more sensitive local
+Alpha 0.13.0 teaches VYRON to talk. No new LLM is needed: the
+existing free-tier brain (Groq working today, Gemini in the same
+fallback order) now classifies every free-form request as a tool
+plan, a chat reply, or an unsupported action. Greetings and small
+talk ("kaise ho", "how are you") answer locally and instantly with
+varied natural replies; open conversation and questions ("bhai aaj
+DSA mein maza aaya", "recursion kya hota hai samjha") get a warm
+Hinglish/English reply in your language, 1-3 voice-friendly
+sentences. VYRON remembers the last 8 turns of the session for
+follow-ups ("yaad hai mera favourite game?"); say
+"conversation clear karo" to forget them. Chat never executes
+tools, and unsupported actions are still declined honestly with
+what VYRON can do instead. Known commands still run locally with
+zero cloud calls.
+
+Alpha 0.12.1 makes the wake word active
+
+More sensitive local
 detection with smaller audio chunks, an instant acknowledgement
 sound and orb change, short rotating spoken acknowledgements in
 your language ("Yes, I'm listening." / "Haan, sun raha hoon."),
@@ -381,8 +398,9 @@ lowercase names, `GOOGLE_API_KEY` alias, a bare pasted key, even a
 - **Allowlist scope:** unlisted apps (for example Spotify), arbitrary
   URLs, file operations, deleting, payments, and settings changes
   are not available in this version and are declined honestly.
-  Chat is limited to brief greetings and small talk (`kaise ho`,
-  `thank you`); open-ended conversation is not faked.
+  Conversation uses the configured brain and remembers only the
+  last 8 turns of the session; without a key, only local greetings
+  answer.
 
 ## Voice troubleshooting
 
