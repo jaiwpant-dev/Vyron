@@ -88,14 +88,15 @@ _MODEL_FILES = (
 # word gets a lower threshold and higher boost than the defaults
 # because the acoustic model has never seen it in training; the
 # near-pronunciation variants catch how the name is actually said.
-# Alpha 0.12: more sensitive (lower threshold, higher boost) so a
-# normal speaking voice triggers first time; false wakes only open
-# a short recording that times out on silence.
+# Alpha 0.12 lowered this to #0.15 and added a bare "VYRON"
+# keyword; on a real laptop that false-woke constantly, keeping
+# VYRON stuck in recording windows and swallowing real commands
+# (0.12.1 regression fix). Back near the proven 0.11.x setting,
+# "hey" required, 30 ms chunks keep it feeling instant.
 KEYWORD_LINES = (
-    "▁HE Y ▁ V Y RO N :2.5 #0.15 @HEY_VYRON",
-    "▁ V Y RO N :2.5 #0.15 @VYRON",
-    "▁HE Y ▁VI RA N :2.5 #0.15 @HEY_VIRAN",
-    "▁HE Y ▁VI RO N :2.5 #0.15 @HEY_VIRON",
+    "▁HE Y ▁ V Y RO N :2.2 #0.18 @HEY_VYRON",
+    "▁HE Y ▁VI RA N :2.2 #0.18 @HEY_VIRAN",
+    "▁HE Y ▁VI RO N :2.2 #0.18 @HEY_VIRON",
     "▁HE Y ▁BY RO N :2.0 #0.20 @HEY_BYRON",
 )
 WAKE_PHRASES = ("hey VYRON", "VYRON")

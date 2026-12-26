@@ -369,7 +369,7 @@ class DetectorTests(unittest.TestCase):
     def test_pcm_conversion_and_keyword_lines(self):
         self.assertEqual(pcm16_to_floats(b"\x00\x00\xff\x7f"), [0.0, 32767 / 32768])
         self.assertTrue(any("@HEY_VYRON" in line for line in KEYWORD_LINES))
-        self.assertTrue(any("@VYRON" in line for line in KEYWORD_LINES))
+        self.assertTrue(any("@HEY_VYRON" in line for line in KEYWORD_LINES))
 
     def test_process_pcm_with_fake_spotter(self):
         class FakeStream:

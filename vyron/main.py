@@ -122,6 +122,18 @@ def main(argv: list[str] | None = None) -> int:
 
     from vyron.app.main_window import MainWindow
 
+    def _excepthook(exc_type, exc, tb):
+        # Never die silently: print a pasteable line. The window
+        # may survive callback errors; startup errors show here.
+        print(
+            f"VYRON error: {exc_type.__name__}: {exc}. "
+            "Run '.venv\\Scripts\\python.exe -m vyron.self_check' "
+            "and paste its output.",
+            file=sys.stderr,
+        )
+
+    sys.excepthook = _excepthook
+
     app = QApplication(argv if argv is not None else sys.argv)
     app.setApplicationName("VYRON")
     from vyron.app.theme import THEME

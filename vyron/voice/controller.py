@@ -84,7 +84,7 @@ class VoiceController:
         silence_seconds: float = 1.4,
         wake_no_speech_seconds: float = 8.0,
         push_no_speech_seconds: float = 15.0,
-        wake_cooldown_seconds: float = 1.5,
+        wake_cooldown_seconds: float = 2.5,
         wake_reply_delay: float = 0.35,
         wake_start_timeout: float = 240.0,
         clock: Callable[[], float] = time.monotonic,
@@ -523,11 +523,20 @@ class VoiceController:
             )
             self._wake_initiated = False
             self._set_state(VoiceState.RECORDING)
-            started = self._start_recording_locked(wake_initiated=False)
         if was_wake_listening:
-            # One microphone, one owner: pause wake listening while
-            # recording; it resumes after transcription.
+            # One microphone, one owner (Alpha 0.12.1): close the
+            # wake stream BEFORE opening the recorder. Two streams
+            # on the same Windows device can make the recorder
+            # open silent or fail, so Speak appeared dead while
+            # wake listening was on.
             self._stop_detector()
+        with self._lock:
+            if self._state is not VoiceState.RECORDING:
+                started = False
+            else:
+                started = self._start_recording_locked(
+                    wake_initiated=False
+                )
         if not started:
             self._resume_wake_if_enabled()
         return started
@@ -805,20 +814,28 @@ class VoiceController:
         tts = self._tts
 
         def speak() -> None:
+            # Alpha 0.12.1: the lock covers only starting speech.
+            # Holding it while waiting for speech to finish queued
+            # the wake acknowledgement behind a long reply, so
+            # "hey VYRON" appeared to get no response at all.
             with self._announce_lock:
                 try:
                     tts.speak(text)
                 except Exception:
                     pass
-                if followup:
-                    # Wait for speech to finish, then open the
-                    # follow-up window (bounded, never stuck).
-                    deadline = self._clock() + 20.0
-                    while (
-                        getattr(tts, "is_speaking", False)
-                        and self._clock() < deadline
-                    ):
-                        time.sleep(0.1)
+            if followup:
+                deadline = self._clock() + 20.0
+                while (
+                    getattr(tts, "is_speaking", False)
+                    and self._clock() < deadline
+                ):
+                    time.sleep(0.1)
+                # Only open the mic if nothing else claimed it
+                # meanwhile (wake detection, Speak, typed command
+                # turning wake off, shutdown).
+                if self._wake_enabled and self._state in (
+                    VoiceState.IDLE, VoiceState.WAKE_LISTENING
+                ):
                     self.begin_followup()
 
         worker = threading.Thread(
@@ -844,8 +861,15 @@ class VoiceController:
                 return
             import sys
             if sys.platform == "win32":
-                import winsound
-                winsound.Beep(880, 90)
+                # Beep is synchronous; never block the detector
+                # worker thread that must free the microphone.
+                def beep() -> None:
+                    try:
+                        import winsound
+                        winsound.Beep(880, 90)
+                    except Exception:
+                        pass
+                threading.Thread(target=beep, daemon=True).start()
         except Exception:
             pass
 
@@ -866,10 +890,16 @@ class VoiceController:
             self._followup_recording = True
             self._wake_initiated = True
             self._set_state(VoiceState.RECORDING)
-            started = self._start_recording_locked(
-                wake_initiated=True
-            )
+        # Close wake stream before opening recorder (see
+        # start_recording): never two owners of one microphone.
         self._stop_detector()
+        with self._lock:
+            if self._state is not VoiceState.RECORDING:
+                started = False
+            else:
+                started = self._start_recording_locked(
+                    wake_initiated=True
+                )
         if not started:
             self._followup_recording = False
             self._resume_wake_if_enabled()

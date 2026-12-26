@@ -104,6 +104,7 @@ class MainWindow(QMainWindow):
         self._engine = engine
         self._voice = voice_controller or build_default_voice_controller()
         self._current_task_id: str | None = None
+        self._last_command_was_voice = False
         self.setWindowTitle(f"VYRON {__version__}")
         self.setMinimumSize(860, 700)
         self.resize(980, 820)
@@ -562,6 +563,7 @@ class MainWindow(QMainWindow):
         # through exactly the same path as typed text. The monitor
         # header keeps it visible as the current request.
         self.input.setText(text)
+        self._last_command_was_voice = True
         self._submit()
 
     def _on_voice_error(self, message: str) -> None:
@@ -612,7 +614,14 @@ class MainWindow(QMainWindow):
                     # Alpha 0.12: short ack in the user's language
                     # ("Ho gaya." / "Done."), then a follow-up
                     # listening window when wake word is on.
-                    followup = self._voice.wake_enabled
+                    # Follow-up mic window only after a VOICE command.
+                    # After typed commands it stole the microphone
+                    # for 5s and made VYRON look unresponsive.
+                    followup = (
+                        self._voice.wake_enabled
+                        and self._last_command_was_voice
+                    )
+                    self._last_command_was_voice = False
                     if task.interpreted_intent == "chat_reply":
                         # Greetings are answered, not reported:
                         # speak the reply itself, not "Done".

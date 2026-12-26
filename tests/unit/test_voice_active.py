@@ -74,7 +74,7 @@ class ActiveWakeTests(unittest.TestCase):
     def test_sensitive_keyword_thresholds(self):
         for line in KEYWORD_LINES:
             self.assertIn(":2.", line)
-        self.assertIn("#0.15", KEYWORD_LINES[0])
+        self.assertIn("#0.18", KEYWORD_LINES[0])
 
     def test_instant_ack_earcon_and_rotation(self):
         tts, detector = SpeakingTTS(), FakeDetector()
@@ -185,3 +185,36 @@ class VoiceChoiceTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Regression0121Tests(ActiveWakeTests):
+    """0.12.1: follow-up/announce must never swallow commands."""
+
+    def test_no_bare_vyron_keyword(self):
+        for line in KEYWORD_LINES:
+            self.assertIn("HE Y", line)  # "hey" always required
+
+    def test_wake_ack_not_queued_behind_followup_wait(self):
+        tts, detector = SpeakingTTS(), FakeDetector()
+        controller = self.make(tts=tts, detector=detector)
+        self.enable(controller)
+        # Long reply with follow-up: speech still in progress.
+        controller.announce("Done.", followup=True)
+        self.assertTrue(wait_until(lambda: tts.spoken == ["Done."]))
+        # Wake ack must speak immediately, not after the reply.
+        detector.fire()
+        self.assertTrue(wait_until(lambda: len(tts.spoken) >= 2))
+        tts.is_speaking = False
+        controller.shutdown()
+
+    def test_speak_from_wake_listening_stops_detector_first(self):
+        detector = FakeDetector()
+        controller = self.make(detector=detector)
+        self.enable(controller)
+        self.assertTrue(controller.toggle())  # Speak while wake on
+        self.assertIs(controller.state, VoiceState.RECORDING)
+        self.assertFalse(detector.is_running)
+        self.assertTrue(controller.stop_recording())
+        self.assertTrue(controller.wait_idle(5))
+        self.assertEqual(self.transcripts, ["calculator kholo"])
+        controller.shutdown()
