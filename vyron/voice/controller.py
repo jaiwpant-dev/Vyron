@@ -30,7 +30,8 @@ from enum import Enum
 from typing import Callable, Optional
 
 from vyron.voice.recorder import Recorder, RecordingError, SoundDeviceRecorder
-from vyron.voice.stt import GroqWhisperSTT, SpeechToText, SttError
+from vyron.voice.stt import (GroqWhisperSTT, SpeechToText, SttError,
+                             looks_garbled)
 from vyron.voice.tts import (TextToSpeech, WindowsSpeechTTS,
                              detect_language, wake_ack)
 from vyron.voice.wake_word import WakeWordDetector, WakeWordError
@@ -785,6 +786,14 @@ class VoiceController:
         self._followup_recording = False
         if error:
             self._fail(error)
+        elif transcript and looks_garbled(transcript):
+            # Alpha 0.13.1: never answer a garbled transcript
+            # confidently - show it and ask for a repeat.
+            self._fail(
+                f'I heard "{transcript}" but it was not clear. '
+                "Please say it again a little closer to the "
+                "microphone, or type it."
+            )
         elif transcript:
             self.last_language = detect_language(transcript)
             # Barge-in by voice: "stop" / "ruko" cuts speech and

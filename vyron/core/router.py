@@ -14,7 +14,8 @@ Supported phrasing (after filler words are stripped):
           honestly rather than faked.
 - Help:   "help", "madad", "commands", "menu", "what can you do",
           "kya kar sakte ho"
-- Status: "status", "status batao", "stithi", "kya haal hai"
+- Status: "status", "status batao", "stithi" (explicit only;
+          "kya haal hai" is a greeting, answered as chat)
 - Open app: a bare app name or app name with an open verb, for the
           allowlisted apps (calculator, notepad, chrome, edge, vscode,
           explorer, settings, paint, task manager). "browser" opens
@@ -172,8 +173,6 @@ _STATUS_PHRASES = {
     ("system", "status"),
     ("status", "batao"),
     ("stithi",),
-    ("kya", "haal", "hai"),
-    ("haal", "batao"),
 }
 
 # Spoken phrase -> system_info topic. Matched after filler removal, so
@@ -649,10 +648,13 @@ _chat(
 )
 _chat(
     ["kaise ho", "kaise ho vyron", "vyron kaise ho", "kaisa hai",
-     "sab theek hai", "sab thik hai", "theek ho", "kya haal chaal"],
+     "kaisa hai tu", "kaisa hai vyron", "kya haal hai",
+     "kya haal hai bhai", "haal batao", "aur batao kaisa hai",
+     "sab theek hai", "sab thik hai", "theek ho", "kya haal chaal",
+     "kaise ho bhai", "kaisa chal raha hai"],
     ("Main badhiya hoon bhai, full ready. Tu bata, tera kya haal hai?",
-     "Sab theek hai, bas tere command ka wait kar raha tha. Tu suna?",
-     "Mast hoon. Tu bata, aaj kya karna hai?"),
+     "Sab theek hai bhai, bas tere command ka wait kar raha tha. Tu suna?",
+     "Mast hoon bhai. Tu bata, aaj kya karna hai?"),
 )
 _chat(
     ["how are you", "how are you vyron"],

@@ -74,7 +74,7 @@ from vyron.voice.controller import (
     VoiceState,
     build_default_voice_controller,
 )
-from vyron.voice.tts import completion_ack, spoken_summary
+from vyron.voice.tts import completion_ack, spoken_chat_reply, spoken_summary
 
 _TERMINAL_EVENTS = {
     EventType.TASK_COMPLETED,
@@ -563,6 +563,13 @@ class MainWindow(QMainWindow):
         # through exactly the same path as typed text. The monitor
         # header keeps it visible as the current request.
         self.input.setText(text)
+        # Alpha 0.13.1: keep what was heard visible, so a misheard
+        # transcript is obvious instead of a mysterious wrong reply.
+        self.response.show_message(
+            "Heard you", f'You said: "{text}"\nThinking…'
+        )
+        self._log.addItem(f'Heard: "{text}"')
+        self._log.scrollToBottom()
         self._last_command_was_voice = True
         self._submit()
 
@@ -626,7 +633,7 @@ class MainWindow(QMainWindow):
                         # Greetings are answered, not reported:
                         # speak the reply itself, not "Done".
                         self._voice.announce(
-                            spoken_summary("", response_body(task)),
+                            spoken_chat_reply(response_body(task)),
                             followup=followup,
                         )
                     elif outcome_kind(task) == "done":

@@ -61,6 +61,8 @@ _KIND_MESSAGES = {
 def _tool_schema_text(registry: ToolRegistry) -> str:
     lines = []
     for spec in sorted(registry.list_specs(), key=lambda s: s.name):
+        if spec.name == "chat_reply":
+            continue  # internal reply channel, never a planned step
         args = []
         for arg_name, arg_spec in spec.input_schema.items():
             allowed = ""
@@ -91,9 +93,10 @@ def _system_prompt(registry: ToolRegistry) -> str:
         f"{_tool_schema_text(registry)}\n\n"
         "Reply with a single JSON object and nothing else, in exactly "
         "this shape:\n"
-        '{"steps": [{"tool": "<tool name>", "arguments": {...}, '
+        '{"kind": "plan" | "chat" | "unsupported", '
+        '"steps": [{"tool": "<tool name>", "arguments": {...}, '
         '"description": "<short step description>"}], '
-        '"reply": "<optional short reply>", '
+        '"reply": "<chat reply, or short plan reply>", '
         '"refusal": "<why you cannot do it, or empty>"}\n\n'
         "Rules:\n"
         f"- At most {MAX_STEPS} steps. Use the fewest steps that fully "
@@ -146,18 +149,26 @@ def _system_prompt(registry: ToolRegistry) -> str:
         "anything conversational that asks for no desktop action - "
         "is kind 'chat' with empty steps and a natural reply in "
         "\"reply\": 1-3 short voice-friendly sentences, sometimes "
-        "ending with a friendly follow-up question. Answer "
-        "questions directly from your own knowledge; for current/"
-        "live facts you cannot know, say so honestly and offer a "
-        "web search instead. Never claim you did an action in a "
-        "chat reply.\n"
+        "ending with a friendly follow-up question. Answer the "
+        "EXACT question asked, in the user's language (Hinglish "
+        "Roman for Hinglish, English for English), warm and "
+        "natural like a friend - never generic 'ready/done' lines. "
+        "'kaise ho', 'kaisa hai', 'kya haal hai', 'how are you' are "
+        "greetings: kind 'chat', NEVER the status tool. The status "
+        "tool is ONLY for an explicit status/system request. Never "
+        "mention version, alpha, beta, tools, steps, or internal "
+        "status in a chat reply unless the user explicitly asks. "
+        "Answer questions directly from your own knowledge; for "
+        "current/live facts you cannot know, say so honestly and "
+        "offer a web search instead. Never claim you did an "
+        "action in a chat reply.\n"
         "- If the request needs a capability that is not listed (for "
         "example an unlisted app, folder or website, an arbitrary "
         "URL, creating anything other than a GitHub repository, "
         "sending email, submitting any other form, logging in "
         "or entering a password, paying or purchasing, deleting "
-        "or closing anything, shutting down, changing settings, "
-        "or general chat/questions), return empty steps and a "
+        "or closing anything, shutting down, or changing "
+        "settings), return kind 'unsupported', empty steps and a "
         'short honest "refusal". For submitting, login, payment '
         "and delete actions, explain they are not available. "
         "Also say what VYRON can currently do instead (for example "
@@ -388,6 +399,17 @@ class BrainPlanner:
         kind = kind.strip().lower() if isinstance(kind, str) else ""
         raw_steps = data.get("steps")
 
+        if (
+            isinstance(raw_steps, list)
+            and len(raw_steps) == 1
+            and isinstance(raw_steps[0], dict)
+            and raw_steps[0].get("tool") == "chat_reply"
+        ):
+            args = raw_steps[0].get("arguments") or {}
+            text = str(args.get("text") or reply).strip()[:800]
+            if text:
+                return self._chat_plan(text, language)
+            return None
         if not raw_steps:
             if kind == "chat" and reply:
                 # Conversation: read-only reply, executes nothing.

@@ -154,6 +154,48 @@ def _first_sentences(text: str, limit: int) -> str:
     return " ".join(parts[:limit])
 
 
+_VERSION_RE = re.compile(
+    r"\b\d+\.\d+(?:\.\d+)?(?:-alpha|-beta)?\b|\balpha\b|\bbeta\b",
+    re.IGNORECASE,
+)
+_METADATA_PREFIX_RE = re.compile(
+    r"^(done|ho gaya|done — checked|done - checked)[.!—-]\s*",
+    re.IGNORECASE,
+)
+
+
+def strip_spoken_metadata(text: str) -> str:
+    """Remove version/status metadata that must never be spoken.
+
+    Alpha 0.13.1: a greeting misrouted to the status tool made TTS
+    read "VYRON 0.13.0-alpha is standby" aloud ("alpha alpha").
+    Version numbers and alpha/beta tags stay on screen only.
+    """
+    cleaned = _VERSION_RE.sub("", text or "")
+    cleaned = cleaned.replace("()", "").replace("( )", "")
+    cleaned = re.sub(r"\s+([.,!?])", r"\1", cleaned)
+    cleaned = re.sub(r"\s{2,}", " ", cleaned).strip(" -")
+    return cleaned
+
+
+def spoken_chat_reply(reply: str) -> str:
+    """Exact text spoken for conversation: the reply, nothing else.
+
+    No "Done", no headline, no version/status metadata - only the
+    reply itself, capped like other spoken replies.
+    """
+    text = " ".join((reply or "").split()).strip()
+    text = _METADATA_PREFIX_RE.sub("", text)
+    text = strip_spoken_metadata(text)
+    if len(text) > _MAX_SPOKEN_CHARS:
+        text = _first_sentences(text, 2)
+    if len(text) > _MAX_SPOKEN_CHARS:
+        cut = text[:_MAX_SPOKEN_CHARS]
+        boundary = max(cut.rfind(". "), cut.rfind("! "), cut.rfind("? "))
+        text = cut[: boundary + 1] if boundary > 40 else cut.rstrip() + "…"
+    return text.strip()
+
+
 def spoken_summary(headline: str, body: str = "") -> str:
     """Short text worth speaking for a finished task (max 2 sentences).
 
@@ -182,7 +224,7 @@ def spoken_summary(headline: str, body: str = "") -> str:
         cut = text[:_MAX_SPOKEN_CHARS]
         boundary = max(cut.rfind(". "), cut.rfind("! "), cut.rfind("? "))
         text = cut[: boundary + 1] if boundary > 40 else cut.rstrip() + "…"
-    return re.sub(r"\s+", " ", text).strip()
+    return strip_spoken_metadata(re.sub(r"\s+", " ", text).strip())
 
 
 class TextToSpeech(Protocol):

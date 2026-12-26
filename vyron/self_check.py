@@ -41,6 +41,26 @@ def main() -> int:
         problems += 1
         print(f"Voice wiring: FAILED ({type(exc).__name__}: {exc})")
     try:
+        from vyron.core.router import route
+        from vyron.voice.tts import spoken_chat_reply, spoken_summary
+
+        greeting = route("kya haal hai")
+        print(f"Chat sample: 'kya haal hai' -> intent {greeting.intent}")
+        sample = spoken_chat_reply(
+            "Done. Main badhiya hoon bhai (0.13.0-alpha). Tu bata?"
+        )
+        print(f"Spoken chat sample: {sample}")
+        status_spoken = spoken_summary(
+            "Ho gaya.", "VYRON 0.13.1-alpha is standby."
+        )
+        print(f"Spoken status sample: {status_spoken}")
+        if "alpha" in (sample + status_spoken).lower():
+            problems += 1
+            print("Spoken metadata check: FAILED (alpha would be spoken)")
+    except Exception as exc:
+        problems += 1
+        print(f"Chat sample: FAILED ({type(exc).__name__}: {exc})")
+    try:
         import PySide6
 
         print(f"PySide6: present ({PySide6.__version__})")

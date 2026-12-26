@@ -549,7 +549,8 @@ class ChatReplyTests(unittest.TestCase):
         self.assertEqual(
             route("hey vyron calculator kholo").intent, "open_app"
         )
-        self.assertEqual(route("kya haal hai").intent, "status")
+        # Alpha 0.13.1: greeting, never status (was spoken "alpha").
+        self.assertEqual(route("kya haal hai").intent, "chat_reply")
 
     def test_chat_end_to_end_spoken_naturally(self):
         from vyron.app.view_models import response_body

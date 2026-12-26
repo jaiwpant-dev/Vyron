@@ -32,11 +32,34 @@ from vyron.brain.providers import USER_AGENT, Transport, _urllib_transport
 GROQ_TRANSCRIPTIONS_URL = "https://api.groq.com/openai/v1/audio/transcriptions"
 DEFAULT_STT_MODEL = "whisper-large-v3"
 _TRANSCRIPTION_PROMPT = (
-    "VYRON desktop commands in English, Hindi, or Hinglish "
-    "(Roman Hindi), for example: calculator kholo, chrome kholo, "
+    "VYRON conversation and desktop commands in English, Hindi, "
+    "or Hinglish (Roman Hindi), for example: hey vyron, kaise ho, "
+    "kaisa hai, kya haal hai, calculator kholo, chrome kholo, "
     "downloads kholo, battery kitni hai, status batao, "
-    "hey vyron, kaise ho."
+    "recursion kya hota hai, bhai aaj DSA mein maza aaya."
 )
+
+
+def looks_garbled(text: str) -> bool:
+    """True for transcripts too broken to act on confidently.
+
+    Alpha 0.13.1: a garbled transcript produced a confident wrong
+    reply. Symbol-heavy or fragment text asks the user to repeat
+    instead. Normal short commands ("status", "help", "bye", "hi")
+    are fine.
+    """
+    cleaned = (text or "").strip()
+    if not cleaned:
+        return True
+    letters = sum(ch.isalpha() for ch in cleaned)
+    if letters == 0 or letters / max(len(cleaned), 1) < 0.5:
+        return True
+    words = cleaned.split()
+    return (
+        len(words) == 1
+        and len(words[0]) <= 2
+        and words[0].lower() not in {"hi", "ok", "bye"}
+    )
 
 
 class SttError(Exception):

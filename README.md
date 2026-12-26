@@ -9,7 +9,11 @@ The core loop is: **understand → plan → permission check → execute →
 verify → report**. VYRON is an agent that does work, not a chatbot that
 only describes work.
 
-## Current status: Alpha 0.13.0 (conversation)
+## Current status: Alpha 0.13.1 (spoken-reply fix)
+
+Alpha 0.13.1 fixes weird spoken replies: greetings such as "kya haal hai" are answered as conversation (never the status tool), speech contains only the reply text with no version/alpha/status metadata, the heard transcript is shown in the Response panel, and garbled transcripts ask for a repeat instead of a confident wrong answer.
+
+## Alpha 0.13.0 (conversation)
 
 Alpha 0.13.0 teaches VYRON to talk. No new LLM is needed: the
 existing free-tier brain (Groq working today, Gemini in the same

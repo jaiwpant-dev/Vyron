@@ -81,7 +81,7 @@ class TestRouter(unittest.TestCase):
 
     def test_status_variants(self):
         for text in ["system status", "status batao", "stithi",
-                     "kya haal hai", "vyron status batao na"]:
+                     "vyron status batao na"]:
             result = route(text)
             self.assertTrue(result.matched, text)
             self.assertEqual(result.tool_name, "status", text)
