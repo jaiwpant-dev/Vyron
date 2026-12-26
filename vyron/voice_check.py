@@ -334,7 +334,21 @@ def build_report(
 
     # -- text-to-speech ----------------------------------------------
     if platform == "win32":
-        add("Text-to-speech: Windows SAPI voices (built in)")
+        add(
+            "Text-to-speech: neural Edge voices hi-IN/en-IN "
+            "(online, reply text to Microsoft; "
+            "VYRON_TTS_ENGINE=sapi for offline), "
+            "Windows SAPI fallback"
+        )
+        try:
+            from vyron.voice.neural_tts import voice_for_text
+
+            for sample in ("Haan bhai, main badhiya hoon. Tu bata?",
+                           "All good here. How is your day going?"):
+                voice, spoken = voice_for_text(sample)
+                add(f"Voice sample [{voice}]: {spoken}")
+        except Exception:
+            pass
     else:
         add(
             f"Text-to-speech: not available on {platform} "

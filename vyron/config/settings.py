@@ -32,6 +32,11 @@ class Settings:
     # replies on/off by default, and the recording auto-stop limit.
     stt_model: str = "whisper-large-v3"
     tts_enabled: bool = True
+    # Spoken-reply engine (Alpha 0.13.1): "edge" = neural hi-IN/
+    # en-IN voices (online, reply text sent to Microsoft, no key),
+    # "sapi" = fully offline Windows voices. Edge falls back to
+    # SAPI automatically when offline.
+    tts_engine: str = "edge"
     voice_max_seconds: float = 30.0
     # Local wake word (Alpha 0.11): off by default for privacy; the
     # user turns it on in the UI, or deliberately sets
@@ -91,6 +96,11 @@ class Settings:
             stt_model=os.environ.get("VYRON_STT_MODEL", "").strip()
             or defaults.stt_model,
             tts_enabled=os.environ.get("VYRON_TTS", "1") != "0",
+            tts_engine=(
+                os.environ.get("VYRON_TTS_ENGINE", "").strip().lower()
+                if os.environ.get("VYRON_TTS_ENGINE", "").strip().lower()
+                in ("edge", "sapi") else defaults.tts_engine
+            ),
             voice_max_seconds=min(60.0, max(5.0, voice_max)),
             wake_word_enabled=os.environ.get("VYRON_WAKE_WORD", "0") == "1",
             voice_silence_seconds=min(5.0, max(0.5, silence)),

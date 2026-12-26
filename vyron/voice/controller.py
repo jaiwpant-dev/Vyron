@@ -959,6 +959,15 @@ class VoiceController:
         self.stop_speaking()
 
 
+def _build_tts(settings):
+    """Neural Edge voices by default, SAPI fallback/offline option."""
+    if getattr(settings, "tts_engine", "edge") == "sapi":
+        return WindowsSpeechTTS()
+    from vyron.voice.neural_tts import NeuralTTS
+
+    return NeuralTTS(cache_dir=settings.data_dir / "tts-cache")
+
+
 def build_default_voice_controller(settings=None) -> VoiceController:
     """Real wiring: sounddevice mic, Groq Whisper, Windows voices,
     and the local sherpa-onnx wake-word detector (off until the user
@@ -979,7 +988,7 @@ def build_default_voice_controller(settings=None) -> VoiceController:
         stt=GroqWhisperSTT(
             get_secret("GROQ_API_KEY"), model=settings.stt_model
         ),
-        tts=WindowsSpeechTTS(),
+        tts=_build_tts(settings),
         max_seconds=settings.voice_max_seconds,
         muted=not settings.tts_enabled,
         wake_detector=detector,

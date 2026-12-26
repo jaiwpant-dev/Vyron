@@ -54,6 +54,12 @@ def main() -> int:
             "Ho gaya.", "VYRON 0.13.1-alpha is standby."
         )
         print(f"Spoken status sample: {status_spoken}")
+        from vyron.voice.neural_tts import voice_for_text
+
+        for sample_text in ("Haan bhai, main badhiya hoon. Tu bata?",
+                            "All good here. How is your day going?"):
+            voice, spoken = voice_for_text(sample_text)
+            print(f"Voice sample [{voice}]: {spoken}")
         if "alpha" in (sample + status_spoken).lower():
             problems += 1
             print("Spoken metadata check: FAILED (alpha would be spoken)")

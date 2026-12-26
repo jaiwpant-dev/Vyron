@@ -11,7 +11,7 @@ only describes work.
 
 ## Current status: Alpha 0.13.1 (spoken-reply fix)
 
-Alpha 0.13.1 fixes weird spoken replies: greetings such as "kya haal hai" are answered as conversation (never the status tool), speech contains only the reply text with no version/alpha/status metadata, the heard transcript is shown in the Response panel, and garbled transcripts ask for a repeat instead of a confident wrong answer.
+Alpha 0.13.1 fixes weird spoken replies and pronunciation (neural hi-IN/en-IN voices with offline fallback; run the `.venv` pip install command after pulling so `edge-tts` is installed): greetings such as "kya haal hai" are answered as conversation (never the status tool), speech contains only the reply text with no version/alpha/status metadata, the heard transcript is shown in the Response panel, and garbled transcripts ask for a repeat instead of a confident wrong answer.
 
 ## Alpha 0.13.0 (conversation)
 
@@ -345,8 +345,15 @@ lowercase names, `GOOGLE_API_KEY` alias, a bare pasted key, even a
   written to disk, or sent anywhere. Only the command you say after
   "hey VYRON" (or a push-to-talk recording) is held in memory, sent
   to Groq for transcription, and discarded immediately. Turning the
-  toggle off closes the microphone. Spoken replies use offline
-  Windows voices.
+  toggle off closes the microphone.
+- **Spoken replies:** by default VYRON speaks with Microsoft Edge
+  neural voices (hi-IN for Hindi/Hinglish, en-IN for English) for
+  natural pronunciation. Only the short reply text — never
+  microphone or standby audio — is sent to Microsoft for synthesis,
+  and common phrases are cached locally. Set
+  `VYRON_TTS_ENGINE=sapi` in `.env` for fully offline Windows
+  voices; neural speech also falls back to those voices
+  automatically when offline.
 - **Redaction:** typed draft text, message text, and page text are
   shown only in the Response/confirmation panels. They are never
   written to events, the activity log, or SQLite history — including

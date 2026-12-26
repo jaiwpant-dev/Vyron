@@ -9,3 +9,7 @@ sounddevice>=0.4.7,<0.6
 # spotting runs fully on-device; the ~17 MB model downloads once
 # on first enable. Standby audio never leaves the laptop.
 sherpa-onnx>=1.10,<3
+# Neural spoken replies (Alpha 0.13.1): Microsoft Edge hi-IN/en-IN
+# voices, no API key. Reply text (never mic audio) goes to
+# Microsoft for synthesis; set VYRON_TTS_ENGINE=sapi for offline.
+edge-tts>=7.0
