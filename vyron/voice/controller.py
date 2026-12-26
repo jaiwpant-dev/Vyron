@@ -110,6 +110,12 @@ class VoiceController:
         self._ack_sound = ack_sound
         self._ack_index = 0
         self.last_language = "en"
+        # Settings (Alpha 0.14): auto/hi/en voice language and the
+        # speech engine preference, applied immediately from UI.
+        self.voice_language = "auto"
+        self.tts_engine = (
+            "sapi" if isinstance(tts, WindowsSpeechTTS) else "edge"
+        )
         self._followup_recording = False
         self.muted = muted
         self._state = VoiceState.IDLE
@@ -473,7 +479,7 @@ class VoiceController:
         # Immediate earcon + orb already switched to Listening;
         # the spoken ack follows without waiting for anything.
         self._play_ack_sound()
-        self.announce(wake_ack(self.last_language, self._ack_index))
+        self.announce(wake_ack(self.effective_language(), self._ack_index))
         self._ack_index += 1
         # Alpha 0.12.1: wait for the spoken ack to FINISH before
         # opening the recorder. 0.12 started recording 0.35s after
@@ -937,6 +943,46 @@ class VoiceController:
         self.muted = muted
         if muted:
             self.stop_speaking()
+
+    # -- settings (Alpha 0.14) -------------------------------------------
+
+    def effective_language(self) -> str:
+        """Configured voice language, or the last detected one."""
+        if self.voice_language in ("hi", "en"):
+            return self.voice_language
+        return self.last_language
+
+    def set_voice_language(self, language: str) -> None:
+        if language not in ("auto", "hi", "en"):
+            return
+        self.voice_language = language
+        setter = getattr(self._tts, "set_preferred_language", None)
+        if callable(setter):
+            try:
+                setter(language)
+            except Exception:
+                pass
+
+    def set_tts_engine(self, engine: str) -> None:
+        """Switch speech engine live; unknown/fake TTS is left alone."""
+        if engine not in ("edge", "sapi") or engine == self.tts_engine:
+            if engine in ("edge", "sapi"):
+                self.tts_engine = engine
+            return
+        self.stop_speaking()
+        if engine == "sapi":
+            self._tts = WindowsSpeechTTS()
+        else:
+            from vyron.voice.neural_tts import NeuralTTS
+            cache = None
+            try:
+                from vyron.config.settings import Settings
+                cache = Settings.from_env().data_dir / "tts-cache"
+            except Exception:
+                pass
+            self._tts = NeuralTTS(cache_dir=cache)
+        self.tts_engine = engine
+        self.set_voice_language(self.voice_language)
 
     def shutdown(self) -> None:
         self._wake_enabled = False

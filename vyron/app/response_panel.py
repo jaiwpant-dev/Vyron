@@ -29,7 +29,7 @@ WELCOME_BODY = (
     "'hey VYRON', or type above - for example 'help', 'status', "
     "'calculator kholo', "
     "or a free-form request such as 'mujhe kuch likhna hai'. My "
-    "reply will appear here, and I will speak a short summary "
+    "latest reply will appear here, and I will speak a short summary "
     "unless voice replies are muted."
 )
 
@@ -47,7 +47,7 @@ class ResponsePanel(QFrame):
             QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Expanding
         )
 
-        title = QLabel("RESPONSE")
+        title = QLabel("LATEST REPLY")
         title.setObjectName("sectionTitle")
 
         self.headline_label = QLabel(WELCOME_HEADLINE)

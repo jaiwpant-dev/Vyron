@@ -60,6 +60,10 @@ class Theme:
         }
     )
     orb_core: str = "#16223c"
+    # Alpha 0.14 orb shading: near-black far side of the sphere and
+    # the white of its specular highlight / nucleus.
+    orb_core_deep: str = "#050b18"
+    orb_highlight: str = "#eafffa"
 
     # Spacing and shape (pixels) - one scale used everywhere
     spacing_xs: int = 4
@@ -69,7 +73,7 @@ class Theme:
     spacing_xl: int = 24
     radius_sm: int = 10
     radius_md: int = 16
-    orb_size: int = 148
+    orb_size: int = 190
     orb_size_compact: int = 84
     control_height: int = 48
     button_height: int = 36
@@ -309,6 +313,91 @@ class Theme:
         #sendButton {{ border-radius: 24px; padding: 10px 20px; }}
         #responsePanel, #monitorPanel {{ border-radius: 18px; }}
         #monitorSteps::item {{ padding: 5px 6px; }}
+
+        /* Alpha 0.14: rail, chat, composer, process, settings */
+        #navRail {{
+            background: {self.surface};
+            border: 1px solid {self.border};
+            border-radius: 20px;
+        }}
+        #railLogo {{
+            color: {self.accent}; font-size: 26pt; font-weight: bold;
+            background: transparent;
+        }}
+        #railVersion {{ color: {self.text_muted}; font-size: 8pt; }}
+        #navButton, #navButtonActive {{
+            background: transparent; border: 1px solid transparent;
+            border-radius: 14px; color: {self.text_muted};
+            font-size: 9pt; padding: 6px 2px;
+        }}
+        #navButton:hover {{ color: {self.text}; background: {self.surface_muted}; }}
+        #navButtonActive {{
+            color: {self.accent}; background: {self.accent_soft};
+            border: 1px solid {self.accent_deep}; font-weight: bold;
+        }}
+        #panelHeading {{ font-size: 15pt; font-weight: bold; }}
+        #processHint {{ color: {self.text_muted}; font-size: {self.font_small_pt}pt; }}
+        #chatPanel, #processPanel {{
+            background: {self.surface};
+            border: 1px solid {self.border};
+            border-radius: 20px;
+        }}
+        #chatScroll, #chatHistory {{ background: transparent; border: none; }}
+        #userBubble {{
+            background: {self.accent_deep};
+            border: 1px solid {self.accent_deep};
+            border-radius: 16px;
+        }}
+        #userBubble QLabel {{ color: {self.on_accent}; background: transparent; }}
+        #vyronBubble {{
+            background: {self.surface_muted};
+            border: 1px solid {self.border};
+            border-radius: 16px;
+        }}
+        #vyronBubble QLabel {{ background: transparent; }}
+        #bubbleSender {{
+            font-size: 8pt; font-weight: bold; letter-spacing: 1px;
+            color: {self.accent};
+        }}
+        #userBubble #bubbleSender {{ color: #99f6e4; }}
+        #bubbleText {{ font-size: {self.font_body_pt}pt; }}
+        #composer {{ background: transparent; border: none; }}
+        #attachButton {{
+            border-radius: 22px; font-size: 18pt; font-weight: bold;
+            padding: 0;
+        }}
+        #attachmentChip {{
+            background: {self.accent_soft};
+            border: 1px solid {self.accent_deep};
+            border-radius: 14px;
+        }}
+        #attachmentChip QLabel {{ background: transparent; color: {self.text}; }}
+        #attachmentRemove {{
+            background: transparent; border: none; color: {self.text_muted};
+            padding: 0; font-size: 10pt;
+        }}
+        #attachmentRemove:hover {{ color: {self.danger}; background: transparent; }}
+        #settingsDialog {{ background: {self.background}; }}
+        #settingsTitle {{ font-size: 17pt; font-weight: bold; }}
+        #settingsHint {{ color: {self.text_muted}; font-size: {self.font_small_pt}pt; }}
+        #settingsValue {{ color: {self.text_muted}; font-size: {self.font_small_pt}pt; }}
+        QComboBox {{
+            background: {self.surface_muted}; color: {self.text};
+            border: 1px solid {self.border}; border-radius: 10px;
+            padding: 7px 10px;
+        }}
+        QComboBox QAbstractItemView {{
+            background: {self.surface}; color: {self.text};
+            selection-background-color: {self.accent_deep};
+        }}
+        QCheckBox {{ color: {self.text}; spacing: 8px; }}
+        QCheckBox::indicator {{
+            width: 18px; height: 18px; border-radius: 5px;
+            border: 1px solid {self.border}; background: {self.surface};
+        }}
+        QCheckBox::indicator:checked {{
+            background: {self.accent_deep}; border-color: {self.accent};
+        }}
                 """
 
 

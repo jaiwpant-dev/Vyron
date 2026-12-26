@@ -18,5 +18,5 @@ voice (Groq Whisper speech-to-text, offline Windows
 text-to-speech), and natural conversation.
 """
 
-__version__ = "0.13.1-alpha"
+__version__ = "0.14.0-alpha"
 __all__ = ["__version__"]

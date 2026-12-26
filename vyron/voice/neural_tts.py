@@ -89,9 +89,16 @@ def transliterate_hinglish(text: str) -> str:
     return re.sub(r"[A-Za-z]+", replace, text or "")
 
 
-def voice_for_text(text: str) -> tuple[str, str]:
+def voice_for_text(
+    text: str, preferred_language: str = "auto"
+) -> tuple[str, str]:
     """(voice, spoken_text): hi-IN+Devanagari for Hinglish/Hindi."""
-    if detect_language(text) == "hi":
+    language = (
+        preferred_language
+        if preferred_language in ("hi", "en")
+        else detect_language(text)
+    )
+    if language == "hi":
         return VOICE_HINDI, transliterate_hinglish(text)
     return VOICE_ENGLISH, text
 
@@ -139,11 +146,16 @@ class NeuralTTS:
         self._speaking = False
         self._lock = threading.Lock()
         self.last_voice: Optional[str] = None
+        self.preferred_language = "auto"
         self.last_spoken_text: Optional[str] = None
 
     @property
     def available(self) -> bool:
         return True  # fallback covers every failure
+
+    def set_preferred_language(self, language: str) -> None:
+        if language in ("auto", "hi", "en"):
+            self.preferred_language = language
 
     @property
     def is_speaking(self) -> bool:
@@ -218,7 +230,7 @@ class NeuralTTS:
         if not text:
             return False
         self.stop()
-        voice, spoken = voice_for_text(text)
+        voice, spoken = voice_for_text(text, self.preferred_language)
         self.last_voice = voice
         self.last_spoken_text = spoken
         with self._lock:

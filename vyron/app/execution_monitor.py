@@ -40,7 +40,7 @@ class ExecutionMonitor(QFrame):
         self._engine = engine
         self._task: Task | None = None
 
-        title = QLabel("EXECUTION MONITOR")
+        title = QLabel("EXECUTION")
         title.setObjectName("sectionTitle")
         self._toggle = QPushButton("Hide")
         self._toggle.setObjectName("collapseToggle")
@@ -62,11 +62,11 @@ class ExecutionMonitor(QFrame):
 
         self.stop_button = QPushButton("Stop")
         self.stop_button.setFixedHeight(THEME.button_height_small)
-        self.stop_button.setMinimumWidth(88)
+        self.stop_button.setMinimumWidth(72)
         self.stop_button.setObjectName("stopButton")
         self.abort_button = QPushButton("Abort")
         self.abort_button.setFixedHeight(THEME.button_height_small)
-        self.abort_button.setMinimumWidth(88)
+        self.abort_button.setMinimumWidth(72)
         self.abort_button.setObjectName("abortButton")
         self.stop_button.setToolTip(
             "Interrupt the current step and speech, then return to standby."
@@ -85,9 +85,13 @@ class ExecutionMonitor(QFrame):
         header_row.setSpacing(THEME.spacing_sm)
         header_row.addWidget(title)
         header_row.addStretch(1)
-        header_row.addWidget(self.stop_button)
-        header_row.addWidget(self.abort_button)
         header_row.addWidget(self._toggle)
+        # Stop/Abort on their own row (Alpha 0.14): in the narrow
+        # Process panel they clipped the title when sharing its row.
+        buttons_row = QHBoxLayout()
+        buttons_row.setSpacing(THEME.spacing_sm)
+        buttons_row.addWidget(self.stop_button, stretch=1)
+        buttons_row.addWidget(self.abort_button, stretch=1)
 
         # Empty detail rows stay hidden so the idle monitor is compact
         # instead of a tall empty box (view-only; task state unchanged).
@@ -112,6 +116,7 @@ class ExecutionMonitor(QFrame):
         )
         layout.setSpacing(THEME.spacing_sm)
         layout.addLayout(header_row)
+        layout.addLayout(buttons_row)
         layout.addWidget(self._body)
 
         # Elapsed time ticks while a task runs; refresh is view-only.

@@ -24,12 +24,12 @@ orb), a distinct Transcribing orb state with elapsed seconds,
 wake-word download progress in the panel, and honest stage
 messages for every voice failure.
 
-Alpha 0.10 is a layout-only polish: one calm column (header with orb,
-title, state pill and version; command row; tidy voice-controls row;
-primary Response panel; prominent confirmation panel when visible;
-secondary Execution Monitor; collapsed activity log), consistent
-spacing from the theme tokens, and a clear button hierarchy. No
-behaviour changes.
+Alpha 0.14 is the UI overhaul: a left navigation rail, the animated
+orb column, a separate Chat section (message bubbles, scrolling
+history, composer with file attach, Speak and Send), and a separate
+Process panel (Execution Monitor, latest reply, activity log) on the
+right, plus a Settings dialog. All voice, confirmation and engine
+behaviour is unchanged; only the surfaces moved.
 """
 
 from __future__ import annotations
@@ -40,9 +40,9 @@ from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QFrame,
+    QFileDialog,
     QHBoxLayout,
     QLabel,
-    QLineEdit,
     QListWidget,
     QMainWindow,
     QProgressBar,
@@ -52,12 +52,15 @@ from PySide6.QtWidgets import (
 )
 
 from vyron import __version__
+from vyron.app.attachments import Attachment, load_attachment
+from vyron.app.chat_panel import ChatPanel, Composer
 from vyron.app.confirmation_panel import ConfirmationPanel
 from vyron.app.execution_monitor import ExecutionMonitor
 from vyron.app.floating_widget import FloatingWidget
 from vyron.app.orb import OrbWidget
 from vyron.app.qt_adapter import QtEventAdapter
 from vyron.app.response_panel import ResponsePanel
+from vyron.app.settings_panel import SettingsDialog
 from vyron.app.theme import THEME
 from vyron.app.view_models import (
     outcome_kind,
@@ -105,9 +108,12 @@ class MainWindow(QMainWindow):
         self._voice = voice_controller or build_default_voice_controller()
         self._current_task_id: str | None = None
         self._last_command_was_voice = False
+        self._attachment: Attachment | None = None
+        self._chat_replied: set[str] = set()
+        self._settings_dialog: SettingsDialog | None = None
         self.setWindowTitle(f"VYRON {__version__}")
-        self.setMinimumSize(860, 700)
-        self.resize(980, 820)
+        self.setMinimumSize(1160, 740)
+        self.resize(1320, 860)
 
         self.orb = OrbWidget()
         self._state_label = QLabel("Standby")
@@ -123,8 +129,8 @@ class MainWindow(QMainWindow):
         self._hero_state.setObjectName("heroState")
         self._hero_state.setAlignment(Qt.AlignmentFlag.AlignCenter)
         hero_hint = QLabel(
-            "Press Speak and say a command, turn on the wake word "
-            "and say 'hey VYRON', or type on the right."
+            "Say 'hey VYRON' with the wake word on, press Speak, "
+            "or type in the chat."
         )
         hero_hint.setObjectName("heroHint")
         hero_hint.setWordWrap(True)
@@ -145,23 +151,19 @@ class MainWindow(QMainWindow):
         self.mic_level_label = QLabel("Microphone level: -")
         self.mic_level_label.setObjectName("micLevelLabel")
         self.mic_level_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.input = QLineEdit()
-        self.input.setPlaceholderText(
-            "Type a command — help, status, calculator kholo, "
-            "mujhe kuch likhna hai"
-        )
-        self.input.setObjectName("commandInput")
-        self.input.setFixedHeight(THEME.control_height)
+        # Composer (Alpha 0.14): attach + message field + Speak + Send.
+        self.composer = Composer()
+        self.input = self.composer.input
         self.input.returnPressed.connect(self._submit)
-        send = QPushButton("Send")
-        send.setObjectName("sendButton")
-        send.setFixedHeight(THEME.control_height)
-        send.setMinimumWidth(88)
-        send.clicked.connect(self._submit)
-        self.mic_button = QPushButton(f"\u25cf  Speak ({MIC_SHORTCUT})")
-        self.mic_button.setFixedHeight(52)
-        self.mic_button.setMinimumWidth(200)
-        self.mic_button.setObjectName("micButton")
+        self.composer.submit_requested.connect(self._submit)
+        self.composer.attach_requested.connect(self._pick_attachment)
+        self.composer.mic_requested.connect(self._toggle_voice)
+        self.composer.attachment_cleared.connect(
+            self._clear_attachment
+        )
+        self.attach_button = self.composer.attach_button
+        self.send_button = self.composer.send_button
+        self.mic_button = self.composer.mic_button
         self.mic_button.setToolTip(
             "Push-to-talk: click (or press F9; on some laptops "
             "Fn+F9) and speak your command. Recording stops by "
@@ -169,7 +171,6 @@ class MainWindow(QMainWindow):
             "stop now. Only the command recording is sent to Groq "
             "Whisper for transcription."
         )
-        self.mic_button.clicked.connect(self._toggle_voice)
         self._mic_shortcut = QShortcut(QKeySequence(MIC_SHORTCUT), self)
         self._mic_shortcut.activated.connect(self._toggle_voice)
 
@@ -240,33 +241,63 @@ class MainWindow(QMainWindow):
         self._log_toggle.setObjectName("collapseToggle")
         self._log_toggle.clicked.connect(self._toggle_log)
 
-        # Header: title + subtitle left, state pill + version right.
-        title_column = QVBoxLayout()
-        title_column.setSpacing(0)
-        title_column.addWidget(title_label)
-        title_column.addWidget(subtitle_label)
-        header = QHBoxLayout()
-        header.setSpacing(THEME.spacing_md)
-        header.addLayout(title_column)
-        header.addStretch(1)
-        header.addWidget(version_label)
-        header.addWidget(
-            self._state_label, alignment=Qt.AlignmentFlag.AlignVCenter
+        # ---- Alpha 0.14 layout -------------------------------------
+        # Left navigation rail | orb column | chat | process panel.
+        rail = QFrame()
+        rail.setObjectName("navRail")
+        rail.setFixedWidth(78)
+        rail_layout = QVBoxLayout(rail)
+        rail_layout.setContentsMargins(8, 16, 8, 16)
+        rail_layout.setSpacing(10)
+        logo = QLabel("V")
+        logo.setObjectName("railLogo")
+        logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        rail_layout.addWidget(logo)
+        self.nav_chat_button = QPushButton("💬\nChat")
+        self.nav_chat_button.setObjectName("navButtonActive")
+        self.nav_chat_button.setToolTip("Chat with VYRON")
+        self.nav_chat_button.clicked.connect(
+            lambda: self.input.setFocus()
         )
+        self.nav_process_button = QPushButton("◉\nProcess")
+        self.nav_process_button.setObjectName("navButton")
+        self.nav_process_button.setToolTip(
+            "Show or hide the Process panel"
+        )
+        self.nav_settings_button = QPushButton("⚙\nSettings")
+        self.nav_settings_button.setObjectName("navButton")
+        self.nav_settings_button.setToolTip(
+            "Voice language, wake word, speech engine and brain"
+        )
+        self.nav_settings_button.clicked.connect(self._open_settings)
+        self.nav_floating_button = QPushButton("⬒\nFloating")
+        self.nav_floating_button.setObjectName("navButton")
+        self.nav_floating_button.setToolTip("Floating assistant")
+        self.nav_floating_button.clicked.connect(self._toggle_floating)
+        for nav in (
+            self.nav_chat_button, self.nav_process_button,
+            self.nav_settings_button, self.nav_floating_button,
+        ):
+            nav.setFixedHeight(58)
+            rail_layout.addWidget(nav)
+        rail_layout.addStretch(1)
+        rail_version = QLabel(__version__.replace("-alpha", ""))
+        rail_version.setObjectName("railVersion")
+        rail_version.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        rail_layout.addWidget(rail_version)
 
-        # Hero panel (left): the orb is the face of VYRON, with the
-        # unmissable Speak button and a plain voice-readiness line
-        # directly under it.
+        # Orb column: VYRON's face, state and voice controls.
         hero = QFrame()
         hero.setObjectName("heroPanel")
-        hero.setFixedWidth(292)
+        hero.setFixedWidth(300)
         hero_layout = QVBoxLayout(hero)
         hero_layout.setContentsMargins(20, 22, 20, 20)
         hero_layout.setSpacing(THEME.spacing_md)
+        hero_layout.addWidget(title_label, alignment=Qt.AlignmentFlag.AlignHCenter)
+        hero_layout.addWidget(subtitle_label, alignment=Qt.AlignmentFlag.AlignHCenter)
         hero_layout.addWidget(self.orb, alignment=Qt.AlignmentFlag.AlignHCenter)
         hero_layout.addWidget(self._hero_state)
         hero_layout.addWidget(hero_hint)
-        hero_layout.addWidget(self.mic_button)
         hero_layout.addWidget(self.mic_level_bar)
         hero_layout.addWidget(self.mic_level_label)
         hero_layout.addWidget(self.voice_status_label)
@@ -275,43 +306,69 @@ class MainWindow(QMainWindow):
         hero_layout.addStretch(1)
         hero_layout.addWidget(self.mute_button)
         hero_layout.addWidget(stop_speaking_button)
-        hero_layout.addWidget(floating_button)
+        hero_layout.addWidget(version_label, alignment=Qt.AlignmentFlag.AlignHCenter)
 
-        command_row = QHBoxLayout()
-        command_row.setSpacing(THEME.spacing_sm)
-        command_row.addWidget(self.input, stretch=1)
-        command_row.addWidget(send)
-
+        # Centre: chat section.
+        self.chat = ChatPanel()
+        chat_header = QHBoxLayout()
+        chat_header.setSpacing(THEME.spacing_sm)
+        chat_title = QLabel("Chat")
+        chat_title.setObjectName("panelHeading")
+        chat_header.addWidget(chat_title)
+        chat_header.addStretch(1)
+        chat_header.addWidget(self._state_label)
         chips_row = QHBoxLayout()
         chips_row.setSpacing(THEME.spacing_sm)
         for chip in self.chip_buttons:
             chips_row.addWidget(chip)
         chips_row.addStretch(1)
+        centre_column = QVBoxLayout()
+        centre_column.setSpacing(THEME.spacing_md)
+        centre_column.addLayout(chat_header)
+        centre_column.addWidget(self.chat, stretch=1)
+        centre_column.addWidget(self.confirmation)
+        centre_column.addLayout(chips_row)
+        centre_column.addWidget(self.composer)
 
+        # Right: Process panel (monitor, latest reply, activity).
+        self.process_panel = QFrame()
+        self.process_panel.setObjectName("processPanel")
+        self.process_panel.setFixedWidth(330)
+        process_layout = QVBoxLayout(self.process_panel)
+        process_layout.setContentsMargins(14, 16, 14, 16)
+        process_layout.setSpacing(THEME.spacing_md)
+        process_title = QLabel("Process")
+        process_title.setObjectName("panelHeading")
+        process_hint = QLabel(
+            "What VYRON is doing, step by step. Closing this panel "
+            "never stops a task."
+        )
+        process_hint.setObjectName("processHint")
+        process_hint.setWordWrap(True)
         log_row = QHBoxLayout()
         log_row.setContentsMargins(0, 0, 0, 0)
         log_row.addWidget(self._log_toggle)
         log_row.addStretch(1)
-
-        right_column = QVBoxLayout()
-        right_column.setSpacing(THEME.spacing_md)
-        right_column.addLayout(command_row)
-        right_column.addLayout(chips_row)
-        right_column.addWidget(self.response, stretch=1)
-        right_column.addWidget(self.confirmation)
-        right_column.addWidget(self.monitor)
-        right_column.addLayout(log_row)
-        right_column.addWidget(self._log)
+        process_layout.addWidget(process_title)
+        process_layout.addWidget(process_hint)
+        process_layout.addWidget(self.monitor)
+        process_layout.addWidget(self.response, stretch=1)
+        process_layout.addLayout(log_row)
+        process_layout.addWidget(self._log)
+        self.nav_process_button.clicked.connect(
+            self._toggle_process_panel
+        )
 
         main_row = QHBoxLayout()
-        main_row.setSpacing(THEME.spacing_lg)
+        main_row.setSpacing(THEME.spacing_md)
+        main_row.addWidget(rail)
         main_row.addWidget(hero)
-        main_row.addLayout(right_column, stretch=1)
+        main_row.addLayout(centre_column, stretch=1)
+        main_row.addWidget(self.process_panel)
 
         root = QVBoxLayout()
-        root.setContentsMargins(20, 16, 20, 16)
-        root.setSpacing(THEME.spacing_md)
-        root.addLayout(header)
+        root.setContentsMargins(14, 14, 14, 14)
+        root.setSpacing(0)
         root.addLayout(main_row, stretch=1)
         container = QWidget()
         container.setLayout(root)
@@ -353,25 +410,91 @@ class MainWindow(QMainWindow):
 
     def _submit(self) -> None:
         text = self.input.text().strip()
-        if not text:
+        attachment = self._attachment
+        if not text and attachment is None:
             return
+        if not text:
+            text = "Please look at this attached file."
         self.input.clear()
+        display = text
+        if attachment is not None:
+            display += f"\n📎 {attachment.name}"
+        self.chat.add_message("user", display)
+        engine_text = text
+        if attachment is not None:
+            # The excerpt is included only now, in the message the
+            # user chose to send; nothing was uploaded on attach.
+            engine_text = text + attachment.context_block()
+            self._clear_attachment()
         try:
-            task = self._engine.submit(text)
+            task = self._engine.submit(engine_text)
         except Exception:
             # A submission failure must surface in the panel, never
             # crash the window; the command was not run.
-            self.response.show_message(
-                "Failed",
+            message = (
                 "I could not start that command. Nothing was "
-                "executed; please try again.",
+                "executed; please try again."
             )
+            self.response.show_message("Failed", message)
+            self.chat.add_message("vyron", message)
             self._log.addItem("Command could not be started.")
             self._log.scrollToBottom()
             return
         self._current_task_id = task.id
         self.response.show_task(task)
         self.monitor.show_task(task)
+
+    # -- attachments / settings / panels (Alpha 0.14) --------------------
+
+    def _pick_attachment(self) -> None:
+        path, _filter = QFileDialog.getOpenFileName(
+            self, "Attach a file", "",
+            "All files (*);;Text files (*.txt *.md *.py *.json *.csv)",
+        )
+        if path:
+            self.attach_file(path)
+
+    def attach_file(self, path: str) -> Attachment:
+        """Attach a user-picked file locally; sends nothing yet."""
+        attachment = load_attachment(path)
+        self._attachment = attachment
+        note = "" if attachment.readable else attachment.note
+        self.composer.show_attachment(attachment.chip_label, note)
+        self._log.addItem(f"Attached: {attachment.name}")
+        self._log.scrollToBottom()
+        self.input.setFocus()
+        return attachment
+
+    def _clear_attachment(self) -> None:
+        self._attachment = None
+        self.composer.hide_attachment()
+
+    @property
+    def attachment(self) -> Attachment | None:
+        return self._attachment
+
+    def _toggle_process_panel(self) -> None:
+        self.process_panel.setVisible(
+            not self.process_panel.isVisible()
+        )
+
+    def _open_settings(self) -> None:
+        if self._settings_dialog is None:
+            self._settings_dialog = SettingsDialog(self)
+        self._settings_dialog.refresh()
+        self._settings_dialog.show()
+        self._settings_dialog.raise_()
+        self._settings_dialog.activateWindow()
+
+    def brain_status_text(self) -> str:
+        try:
+            summary = self._engine.status_summary()
+        except Exception:
+            return "Brain status unavailable."
+        marker = "Brain:"
+        if marker in summary:
+            return summary[summary.index(marker):].strip()
+        return summary.strip()
 
     def _run_chip(self, command: str) -> None:
         self.input.setText(command)
@@ -576,6 +699,7 @@ class MainWindow(QMainWindow):
     def _on_voice_error(self, message: str) -> None:
         self._refresh_voice_status()
         self.response.show_message("Voice input unavailable", message)
+        self.chat.add_message("vyron", message)
         self._log.addItem(f"Voice: {message}")
         self._log.scrollToBottom()
         self.mic_button.setText(f"●  Speak ({MIC_SHORTCUT})")
@@ -618,6 +742,14 @@ class MainWindow(QMainWindow):
                 self.monitor.show_task(task)
                 if event.type in _TERMINAL_EVENTS:
                     self._apply_outcome(task)
+                    if task.id not in self._chat_replied:
+                        self._chat_replied.add(task.id)
+                        reply = response_body(task).strip()
+                        if not reply:
+                            reply = response_headline(task)
+                        # Attached-file excerpts belong to the
+                        # request, never echoed back into chat.
+                        self.chat.add_message("vyron", reply)
                     # Alpha 0.12: short ack in the user's language
                     # ("Ho gaya." / "Done."), then a follow-up
                     # listening window when wake word is on.

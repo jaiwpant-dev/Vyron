@@ -9,7 +9,24 @@ The core loop is: **understand → plan → permission check → execute →
 verify → report**. VYRON is an agent that does work, not a chatbot that
 only describes work.
 
-## Current status: Alpha 0.13.1 (spoken-reply fix)
+## Current status: Alpha 0.14.0 (UI overhaul)
+
+Alpha 0.14.0 rebuilds the window around how VYRON is actually used:
+a left navigation rail (Chat, Process, Settings, Floating), a
+futuristic animated 3D-style orb whose rings, particles and ripples
+show listening / thinking / speaking / executing, a separate Chat
+section with message bubbles and scrolling history, a composer with
+a **+** file-attach button next to Speak and Send, a separate
+Process panel on the right (execution steps, latest reply, activity
+log), and a Settings dialog for voice language (Auto / Hindi /
+English), wake word, spoken replies, speech engine and brain
+status. Text files you attach are read on this laptop and included
+only in the message you then send; images and documents are
+attached by name only until VYRON can read them, and nothing is
+uploaded silently. All voice, confirmation and automation behaviour
+is unchanged.
+
+## Alpha 0.13.1 (spoken-reply fix)
 
 Alpha 0.13.1 fixes weird spoken replies and pronunciation (neural hi-IN/en-IN voices with offline fallback; run the `.venv` pip install command after pulling so `edge-tts` is installed): greetings such as "kya haal hai" are answered as conversation (never the status tool), speech contains only the reply text with no version/alpha/status metadata, the heard transcript is shown in the Response panel, and garbled transcripts ask for a repeat instead of a confident wrong answer.
 
